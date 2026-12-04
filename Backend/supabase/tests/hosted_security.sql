@@ -11,8 +11,8 @@ do $$ begin
   if current_setting('cas_assist.isolated_test', true) is distinct from 'true' then
     raise exception 'Refusing fixtures: explicitly select an isolated test database';
   end if;
-  if current_user <> 'postgres' or current_setting('server_version_num')::integer / 10000 <> 17 then
-    raise exception 'Run hosted security tests as postgres on isolated PostgreSQL 17';
+  if current_user <> 'postgres' or current_setting('server_version_num')::integer < 170000 then
+    raise exception 'Run hosted security tests as postgres on isolated PostgreSQL 17 or newer';
   end if;
   if to_regclass('public.cas_security_future_table_test') is not null
     or exists (
@@ -83,8 +83,6 @@ select pg_temp.assert_true((
   )
   from (values
     ('public.acknowledge_room_change(uuid)'),
-    ('public.record_tier1_feedback(uuid,boolean)'),
-    ('public.answer_tier1_question(text)'),
     ('public.get_system_analytics(integer)'),
     ('public.transition_advising_ticket_status(uuid,text)')
   ) authenticated_entry(signature)
@@ -99,11 +97,11 @@ select pg_temp.assert_true((
     'public.has_active_cas_access()', 'public.has_cas_history_access()',
     'public.transition_advising_ticket_status(uuid,text)',
     'public.get_student_queue_estimate(uuid)', 'public.get_queue_analytics(integer,text)',
-    'public.acknowledge_room_change(uuid)', 'public.record_tier1_feedback(uuid,boolean)',
+    'public.acknowledge_room_change(uuid)',
     'public.current_profile_role()', 'public.current_profile_state()',
     'public.is_staff_or_admin()', 'public.create_registry_profile()',
     'public.audit_ticket_changes()', 'public.escalate_ai_query_to_ticket(uuid,uuid,text,text)',
-    'public.answer_tier1_question(text)', 'public.get_system_analytics(integer)',
+    'public.get_system_analytics(integer)',
     'public.get_admin_authority_context(uuid,uuid)'
   ]) required(signature)
   left join pg_proc p on p.oid = to_regprocedure(required.signature)

@@ -1,29 +1,26 @@
 import { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Academic, AcademicIcon, ActionButton, AppBackdrop, StatusBadge, SurfaceCard, TextField } from '@/components/ui/academic-ui';
-import { Fonts, Radius, Spacing, TypeScale } from '@/constants/theme';
+import { ActionButton, Notice, SurfaceCard, TextField, heading } from '@/components/ui/academic-ui';
+import { Fonts, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth, type LoginCategory } from '@/context/auth';
 import { useAppTheme } from '@/context/theme';
 
+import { AuthBackLink } from './auth-frame';
+
 interface Props {
   category: LoginCategory;
-  onNavigateToRegister: () => void;
   onChangeCategory: () => void;
 }
 
-export default function LoginScreen({ category, onNavigateToRegister, onChangeCategory }: Props) {
-  const { signIn, profileError } = useAuth();
+export default function LoginScreen({ category, onChangeCategory }: Props) {
+  const { signIn, profileError, requestPasswordReset } = useAuth();
   const { colors } = useAppTheme();
   const isStudent = category === 'student';
   const [email, setEmail] = useState('');
@@ -32,6 +29,28 @@ export default function LoginScreen({ category, onNavigateToRegister, onChangeCa
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const passwordInputRef = useRef<TextInput>(null);
+  const [mode, setMode] = useState<'sign-in' | 'reset'>('sign-in');
+  const [resetSent, setResetSent] = useState(false);
+
+  async function handleResetRequest() {
+    setError(null);
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail.endsWith('@neu.edu.ph')) {
+      setError('Enter the @neu.edu.ph email you use for CAS Assist.');
+      return;
+    }
+    setLoading(true);
+    const { error: resetError } = await requestPasswordReset(trimmedEmail);
+    setLoading(false);
+    if (resetError) setError(resetError);
+    else setResetSent(true);
+  }
+
+  function switchMode(next: 'sign-in' | 'reset') {
+    setMode(next);
+    setError(null);
+    setResetSent(false);
+  }
 
   async function handleSignIn() {
     setError(null);
@@ -53,151 +72,104 @@ export default function LoginScreen({ category, onNavigateToRegister, onChangeCa
     if (authError) setError(authError);
   }
 
+  const problem = error ?? (mode === 'sign-in' ? profileError : null);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <AppBackdrop />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        enabled={Platform.OS === 'ios'}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
-          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          showsVerticalScrollIndicator={false}>
-          <View style={styles.brand}>
-            <View style={[styles.logo, { backgroundColor: colors.primary, borderColor: colors.border }]}>
-              <AcademicIcon
-                name={{ ios: 'building.columns', android: 'account_balance', web: 'account_balance' }}
-                color="#FFFFFF"
-                size={34}
-              />
-            </View>
-            <Text style={[styles.appName, { color: colors.navy }]}>CAS Assist</Text>
-            <Text style={[styles.appSub, { color: colors.primary }]}>College of Arts and Sciences</Text>
-            <Text style={[styles.appCopy, { color: colors.textSecondary }]}>AI-assisted department information and helpdesk for New Era University.</Text>
-          </View>
+    <>
+      {mode === 'reset'
+        ? <AuthBackLink label="Back to sign in" onPress={() => switchMode('sign-in')} />
+        : <AuthBackLink label="Choose another account type" onPress={onChangeCategory} />}
 
-          <SurfaceCard style={styles.card}>
-            <StatusBadge label={isStudent ? 'Student access' : 'Institutional access'} tone={isStudent ? 'blue' : 'success'} />
-            <Text style={[styles.formTitle, { color: colors.navy }]}>{isStudent ? 'Student sign in' : 'Staff, Faculty & Admin sign in'}</Text>
-            <Text style={[styles.formSub, { color: colors.textSecondary }]}>
-              {isStudent ? 'Access your CAS academic workspace.' : 'Use your authorized institutional account.'}
-            </Text>
+      <View style={styles.head}>
+        <Text {...heading(1)} style={[styles.title, { color: colors.navy }]}>
+          {mode === 'reset' ? 'Reset your password' : isStudent ? 'Student sign in' : 'Staff sign in'}
+        </Text>
+        <Text style={[styles.copy, { color: colors.textSecondary }]}>
+          {mode === 'reset'
+            ? 'Enter your NEU email and we will send a link to set a new password.'
+            : isStudent ? 'Use the NEU account approved for CAS Assist.' : 'For faculty, office staff and administrators. Authorized accounts only.'}
+        </Text>
+      </View>
 
-            {error || profileError ? (
-              <View style={[styles.errorBox, { backgroundColor: colors.errorBg }]}>
-                <Text style={[styles.errorText, { color: colors.error }]}>{error ?? profileError}</Text>
-              </View>
-            ) : null}
+      <SurfaceCard style={styles.card}>
+        {resetSent ? (
+          <Notice tone="success" title="Check your NEU email" message="If an account uses this address, a reset link is on its way. Open it on this device to choose a new password." />
+        ) : null}
 
-            <TextField
-              label="NEU Email"
-              placeholder="yourname@neu.edu.ph"
-              value={email}
-              onChangeText={setEmail}
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="email"
-              textContentType="emailAddress"
-              importantForAutofill="yes"
-              keyboardType="email-address"
-              returnKeyType="next"
-              submitBehavior="submit"
-              onSubmitEditing={() => passwordInputRef.current?.focus()}
-              editable={!loading}
-            />
+        <TextField
+          label="NEU email"
+          placeholder="yourname@neu.edu.ph"
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="email"
+          textContentType="emailAddress"
+          importantForAutofill="yes"
+          keyboardType="email-address"
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={() => (mode === 'reset' ? void handleResetRequest() : passwordInputRef.current?.focus())}
+          editable={!loading}
+        />
 
-            <TextField
-              label="Password"
-              inputRef={passwordInputRef}
-              placeholder="Enter your password"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={!showPass}
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="current-password"
-              textContentType="password"
-              importantForAutofill="yes"
-              returnKeyType="done"
-              submitBehavior="blurAndSubmit"
-              onSubmitEditing={handleSignIn}
-              editable={!loading}
-              trailing={
-                <Pressable
-                  onPress={() => setShowPass(value => !value)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={showPass ? 'Hide password' : 'Show password'}>
-                  <Text style={[styles.showText, { color: colors.primary }]}>{showPass ? 'Hide' : 'Show'}</Text>
-                </Pressable>
-              }
-            />
+        {mode === 'sign-in' ? (
+          <TextField
+            label="Password"
+            inputRef={passwordInputRef}
+            placeholder="Enter your password"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPass}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="current-password"
+            textContentType="password"
+            importantForAutofill="yes"
+            returnKeyType="done"
+            submitBehavior="blurAndSubmit"
+            onSubmitEditing={handleSignIn}
+            editable={!loading}
+            trailing={
+              <Pressable
+                onPress={() => setShowPass(value => !value)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={showPass ? 'Hide password' : 'Show password'}>
+                <Text style={[styles.showText, { color: colors.accent }]}>{showPass ? 'Hide' : 'Show'}</Text>
+              </Pressable>
+            }
+          />
+        ) : null}
 
-            <ActionButton
-              label="Sign In"
-              onPress={handleSignIn}
-              loading={loading}
-            />
-          </SurfaceCard>
+        {problem ? <Notice tone="error" message={problem} /> : null}
 
-          <View style={styles.footer}>
-            {isStudent ? (
-              <>
-                <Text style={[styles.footerText, { color: colors.textSecondary }]}>Don&apos;t have an account?</Text>
-                <Pressable onPress={onNavigateToRegister}>
-                  <Text style={[styles.footerLink, { color: colors.primary }]}>Register</Text>
-                </Pressable>
-              </>
-            ) : (
-              <Text style={[styles.footerText, { color: colors.textSecondary }]}>Authorized accounts only.</Text>
-            )}
-            <Text style={[styles.footerDivider, { color: colors.border }]}>•</Text>
-            <Pressable onPress={onChangeCategory}>
-              <Text style={[styles.footerLink, { color: colors.primary }]}>Change account type</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        {mode === 'sign-in' ? (
+          <>
+            <ActionButton label="Sign in" onPress={handleSignIn} loading={loading} />
+            <ActionButton label="Forgot password?" variant="ghost" size="sm" onPress={() => switchMode('reset')} style={styles.forgot} />
+          </>
+        ) : (
+          <ActionButton label={resetSent ? 'Send the link again' : 'Send reset link'} onPress={handleResetRequest} loading={loading} />
+        )}
+      </SurfaceCard>
+
+      {isStudent && mode === 'sign-in' ? (
+        <View style={styles.footer}>
+          <Text style={[styles.footerText, { color: colors.textSecondary }]}>New CAS students receive an invitation through their institutional email.</Text>
+        </View>
+      ) : null}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  flex: { flex: 1 },
-  scroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 40,
-    gap: Spacing.four,
-  },
-  brand: { alignItems: 'center', gap: 8 },
-  logo: {
-    width: 76,
-    height: 76,
-    borderRadius: Radius.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.primary,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.60)',
-    boxShadow: '0 18px 44px rgba(11, 125, 119, 0.24)',
-  },
-  appName: { color: Academic.navy, fontFamily: Fonts.sans, fontSize: TypeScale.display, fontWeight: '600', letterSpacing: -0.8 },
-  appSub: { color: Academic.primary, fontFamily: Fonts.sans, fontSize: TypeScale.body, fontWeight: '500', letterSpacing: 0.15 },
-  appCopy: { color: Academic.textSecondary, fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 20, textAlign: 'center', maxWidth: 340 },
-  card: { width: '100%', maxWidth: 460, alignSelf: 'center', gap: 16, padding: Spacing.four },
-  formTitle: { color: Academic.navy, fontFamily: Fonts.sans, fontSize: TypeScale.title, fontWeight: '600', letterSpacing: -0.45 },
-  formSub: { color: Academic.textSecondary, fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 20 },
-  errorBox: { borderRadius: 12, padding: 11, backgroundColor: Academic.errorBg },
-  errorText: { color: Academic.error, fontSize: TypeScale.body, fontWeight: '600' },
-  showText: { color: Academic.primary, fontSize: TypeScale.body, fontWeight: '500' },
-  footer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 5 },
-  footerText: { color: Academic.textSecondary, fontSize: TypeScale.body },
-  footerDivider: { color: Academic.border, fontSize: TypeScale.body, marginHorizontal: 3 },
-  footerLink: { color: Academic.primary, fontSize: TypeScale.body, fontWeight: '500' },
+  head: { gap: Spacing.two },
+  title: { fontFamily: Fonts.display, fontSize: TypeScale.display, lineHeight: 40, fontWeight: '600', letterSpacing: -0.9 },
+  copy: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 24 },
+  card: { gap: Spacing.three, padding: Spacing.four },
+  showText: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '600' },
+  forgot: { alignSelf: 'center', marginTop: -4, marginBottom: -8 },
+  footer: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' },
+  footerText: { textAlign: 'center', fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21 },
 });

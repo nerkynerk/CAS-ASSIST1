@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 
-import { Academic, AcademicIcon } from '@/components/ui/academic-ui';
+import { EmptyState } from '@/components/ui/academic-ui';
+import { Screen } from '@/components/ui/screen';
 import { Spacing } from '@/constants/theme';
 import { type UserProfile, useAuth } from '@/context/auth';
 
@@ -20,17 +21,15 @@ export default function RoleGuard({
 
   if (!profile || !allowed.includes(profile.role) || (requireActive && !profile.hasActiveCasAccess)) {
     return (
-      <View style={styles.container}>
-        <AcademicIcon
-          name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
-          color={Academic.error}
-          size={42}
+      <Screen style={styles.container}>
+        <EmptyState
+          title="Access restricted"
+          message={profile?.state === 'archived_read_only'
+            ? 'This CAS account is read-only. Previous authorized records remain available.'
+            : 'Your CAS Assist account does not have access to this section.'}
+          icon={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
         />
-        <Text style={styles.title}>Access restricted</Text>
-        <Text style={styles.message}>{profile?.state === 'archived_read_only'
-          ? 'This CAS account is read-only. Previous authorized records remain available.'
-          : 'Your CAS Assist account does not have access to this section.'}</Text>
-      </View>
+      </Screen>
     );
   }
 
@@ -38,14 +37,5 @@ export default function RoleGuard({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.three,
-    padding: Spacing.five,
-    backgroundColor: Academic.background,
-  },
-  title: { color: Academic.navy, fontSize: 22, fontWeight: '600', textAlign: 'center' },
-  message: { color: Academic.textSecondary, fontSize: 15, lineHeight: 22, textAlign: 'center' },
+  container: { justifyContent: 'center', padding: Spacing.four },
 });

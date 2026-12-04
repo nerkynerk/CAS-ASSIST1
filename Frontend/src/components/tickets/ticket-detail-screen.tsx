@@ -1,128 +1,95 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import RoleGuard from '@/components/role-guard';
 import {
-  Academic,
   AcademicIcon,
-  AppBackdrop,
+  ActionButton,
+  Avatar,
   EmptyState,
   IconButton,
+  KeyValueRow,
+  LifecycleRail,
+  Notice,
   StatusBadge,
   SurfaceCard,
-  formatCategory,
-  shortRef,
+  TextField,
+  formatRelative,
+  heading,
+  ticketStatusColor,
 } from '@/components/ui/academic-ui';
-import { BentoGrid, BentoPanel } from '@/components/dashboard/dashboard-primitives';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { KeyboardScrollView } from '@/components/ui/keyboard';
+import { Screen, screenStyles } from '@/components/ui/screen';
+import { SkeletonBlock, SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, Radius, ReadableWidth, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
-import { useTheme } from '@/hooks/use-theme';
+import { useAppTheme } from '@/context/theme';
+import { describeError } from '@/lib/errors';
+import { requestPushDelivery } from '@/lib/notifications';
 import { supabase } from '@/lib/supabase';
+import { STATUS_MEANING, STATUS_MEANING_STAFF, formatDateTime, isTicketStatus, requestReference, statusLabel } from '@/lib/tickets';
 
-const STATUS_LABEL: Record<string, string> = {
-  submitted: 'Submitted',
-  under_evaluation: 'Under Evaluation',
-  action_required: 'Action Required',
-  resolved: 'Resolved',
-};
-
-const STATUS_TONE: Record<string, 'blue' | 'warning' | 'success' | 'error' | 'muted'> = {
-  submitted: 'warning',
-  under_evaluation: 'blue',
-  action_required: 'error',
-  resolved: 'success',
-};
-
-const NEXT_STATUS: Record<string, string | null> = {
-  submitted: 'under_evaluation',
-  under_evaluation: 'action_required',
-  action_required: 'resolved',
-  resolved: null,
-};
-
-const NEXT_LABEL: Record<string, string> = {
-  submitted: 'Start evaluation',
-  under_evaluation: 'Request action',
-  action_required: 'Resolve request',
-};
+import { TicketAttachments } from './attachment-list';
+import { TicketCategoryPicker, useTicketCategories } from './ticket-category-picker';
+import { TicketHandlingCard } from './ticket-handling';
+import { TicketOutcomeCard, type TicketOutcome } from './ticket-outcome';
+import { TicketComposer, TicketThread, type TicketMessage } from './ticket-thread';
+import { TicketVisitCard } from '@/components/visits/ticket-visit-card';
+import { VisitCallCard } from '@/components/visits/visit-call-card';
 
 interface TicketRow {
   id: string;
+  reference_no: number | null;
   student_id: string;
   category: string;
   description: string;
   status: string;
-  priority: string;
   state: string;
+  origin: string;
   created_at: string;
   updated_at: string;
   resolved_at: string | null;
-  public_note: string | null;
-  assigned_office: string | null;
   assigned_to: string | null;
   flagged: boolean;
+  student_outcome: TicketOutcome;
 }
 
-interface AuditRow {
-  id: number;
-  action: string;
-  actor_id: string | null;
-  created_at: string;
-}
+interface HistoryRow { id: number; status: string; entered_at: string; actor: { display_name: string } | null }
+interface NoteRow { id: string; note: string; created_at: string; author: { display_name: string } | null }
+interface StudentContext { display_name: string; email: string; student_number: string | null }
 
-interface StudentContext {
-  display_name: string;
-  email: string;
-  student_number: string | null;
-}
+const TICKET_COLUMNS = 'id, reference_no, student_id, category, description, status, state, origin, created_at, updated_at, resolved_at, assigned_to, flagged, student_outcome';
 
-function formatDateTime(iso: string | null | undefined) {
-  if (!iso) return 'Not recorded';
-  return new Date(iso).toLocaleString('en-PH', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-
-function formatAction(action: string) {
-  if (action === 'insert') return 'Request recorded';
-  if (action === 'update') return 'Request updated';
-  if (action === 'delete') return 'Request removed';
-  return formatCategory(action);
-}
-
-function TicketDetailContent({ ticketId, showCreated }: { ticketId: string | undefined; showCreated: boolean }) {
+function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: string | undefined; created: string | null; uploadFailed: number }) {
   const router = useRouter();
   const { profile, session } = useAuth();
-  const colors = useTheme();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const { labelOf } = useTicketCategories();
+  const wide = width >= Layout.wideBreakpoint;
   const [ticket, setTicket] = useState<TicketRow | null>(null);
+  const [messages, setMessages] = useState<TicketMessage[]>([]);
+  const [history, setHistory] = useState<HistoryRow[]>([]);
   const [student, setStudent] = useState<StudentContext | null>(null);
-  const [audit, setAudit] = useState<AuditRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
-  const [updating, setUpdating] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [filesVersion, setFilesVersion] = useState(0);
+  const fetchRef = useRef<(() => Promise<void>) | undefined>(undefined);
 
   const userId = profile?.id ?? session?.user.id;
   const canManage = profile?.role === 'staff' || profile?.role === 'super_admin';
   const canUpdate = canManage && profile?.hasActiveCasAccess === true;
-  const isSuperAdmin = profile?.role === 'super_admin';
 
   const fetchTicket = useCallback(async () => {
     if (!ticketId || !userId) {
@@ -130,401 +97,448 @@ function TicketDetailContent({ ticketId, showCreated }: { ticketId: string | und
       setTicket(null);
       return;
     }
-
-    const { data, error } = await supabase
-      .from('advising_ticket_pipeline')
-      .select('id, student_id, category, description, status, priority, state, created_at, updated_at, resolved_at, public_note, assigned_office, assigned_to, flagged')
-      .eq('id', ticketId)
-      .maybeSingle();
-
-    if (error || !data) {
-      setLoadError('This request could not be found or you do not have access to it.');
+    const [ticketRes, messageRes, historyRes] = await Promise.all([
+      supabase.from('advising_ticket_pipeline').select(TICKET_COLUMNS).eq('id', ticketId).maybeSingle(),
+      supabase.from('ticket_messages').select('id, author_id, author_role, kind, body, created_at, author:author_id(display_name)')
+        .eq('ticket_id', ticketId).order('created_at', { ascending: true }),
+      supabase.from('ticket_status_history').select('id, status, entered_at, actor:actor_id(display_name)')
+        .eq('ticket_id', ticketId).order('entered_at', { ascending: true }).order('id', { ascending: true }),
+    ]);
+    const next = ticketRes.data as TicketRow | null;
+    if (ticketRes.error || !next || (profile?.role === 'student' && next.student_id !== userId)) {
+      setLoadError(ticketRes.error
+        ? describeError(ticketRes.error, 'This request could not be loaded. Try again.')
+        : 'This request could not be found, or your account does not have access to it.');
       setTicket(null);
       return;
     }
-
-    const nextTicket = data as TicketRow;
-    if (profile?.role === 'student' && nextTicket.student_id !== userId) {
-      setLoadError('This request could not be found or you do not have access to it.');
-      setTicket(null);
-      return;
-    }
-
     setLoadError(null);
-    setTicket(nextTicket);
-
+    setTicket(next);
+    setMessages((messageRes.data as unknown as TicketMessage[] | null) ?? []);
+    setHistory((historyRes.data as unknown as HistoryRow[] | null) ?? []);
     if (canManage) {
-      const { data: studentData } = await supabase
-        .from('users_account_registry')
-        .select('display_name, email, student_number')
-        .eq('id', nextTicket.student_id)
-        .maybeSingle();
-      setStudent((studentData as StudentContext | null) ?? null);
-    } else {
-      setStudent(null);
+      const { data } = await supabase.from('users_account_registry').select('display_name, email, student_number').eq('id', next.student_id).maybeSingle();
+      setStudent((data as StudentContext | null) ?? null);
     }
+  }, [canManage, profile?.role, ticketId, userId]);
 
-    if (isSuperAdmin) {
-      const { data: auditData } = await supabase
-        .from('ticket_audit_logs')
-        .select('id, action, actor_id, created_at')
-        .eq('ticket_id', ticketId)
-        .order('created_at', { ascending: true });
-      setAudit((auditData as AuditRow[]) ?? []);
-    } else {
-      setAudit([]);
-    }
-  }, [canManage, isSuperAdmin, profile?.role, ticketId, userId]);
+  useEffect(() => { fetchRef.current = fetchTicket; }, [fetchTicket]);
 
   useEffect(() => {
     setLoading(true);
     void fetchTicket().finally(() => setLoading(false));
-
     if (!ticketId) return;
     const channel = supabase
       .channel(`ticket-detail-${ticketId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'advising_ticket_pipeline',
-          filter: `id=eq.${ticketId}`,
-        },
-        payload => {
-          const status = (payload.new as { status?: string }).status;
-          if (status) setActionMessage(`Request updated: ${STATUS_LABEL[status] ?? status}.`);
-          void fetchTicket();
-        },
-      )
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'advising_ticket_pipeline', filter: `id=eq.${ticketId}` }, () => {
+        void fetchRef.current?.();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'ticket_messages', filter: `ticket_id=eq.${ticketId}` }, () => {
+        void fetchRef.current?.();
+      })
       .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => { void supabase.removeChannel(channel); };
   }, [fetchTicket, ticketId]);
 
   async function onRefresh() {
     setRefreshing(true);
     await fetchTicket();
+    setFilesVersion(version => version + 1);
     setRefreshing(false);
   }
 
   function goBack() {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace(canManage ? '/admin' : '/tickets');
-    }
+    if (router.canGoBack()) router.back();
+    else router.replace(canManage ? '/admin' : '/tickets');
   }
 
-  async function advanceStatus() {
-    if (!ticket || !canUpdate) return;
-    const next = NEXT_STATUS[ticket.status];
-    if (!next || updating) return;
-
+  async function afterAction(message: string) {
     setActionError(null);
-    setActionMessage(null);
-    setUpdating(true);
-    const { error } = await supabase.rpc('transition_advising_ticket_status', {
-      p_ticket_id: ticket.id,
-      p_status: next,
-    });
-    setUpdating(false);
-
-    if (error) {
-      setActionError('That status change was not accepted. Refresh and try again.');
-      return;
-    }
-
-    setActionMessage(`Request marked ${STATUS_LABEL[next].toLowerCase()}.`);
+    setActionMessage(message);
     await fetchTicket();
   }
 
-  const timeline = useMemo(() => {
-    if (!ticket) return [];
-    const items = audit.map(item => ({
-      id: String(item.id),
-      title: formatAction(item.action),
-      detail: isSuperAdmin && item.actor_id ? `Authorized actor ${shortRef(item.actor_id, 'A')}` : 'Verified audit record',
-      createdAt: item.created_at,
-    }));
-
-    if (!audit.length) {
-      items.push({
-        id: 'created',
-        title: 'Request submitted',
-        detail: 'The request record was created successfully.',
-        createdAt: ticket.created_at,
-      });
+  async function startEvaluation() {
+    if (!ticket || starting) return;
+    setStarting(true);
+    setActionError(null);
+    const { error } = await supabase.rpc('start_ticket_evaluation', { p_ticket_id: ticket.id });
+    setStarting(false);
+    if (error) {
+      setActionError(describeError(error, 'The request could not be opened for evaluation. Refresh and try again.'));
+      return;
     }
-
-    if (ticket.public_note) {
-      items.push({
-        id: 'public-note',
-        title: 'Student-visible update',
-        detail: ticket.public_note,
-        createdAt: ticket.updated_at,
-      });
-    }
-
-    return items.sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
-  }, [audit, isSuperAdmin, ticket]);
+    requestPushDelivery();
+    await afterAction(`${requestReference(ticket)} is now Under Evaluation and assigned to you if no one had it.`);
+  }
 
   if (loading) {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-        <AppBackdrop />
-        <ActivityIndicator color={colors.primary} style={styles.loader} />
-      </SafeAreaView>
+      <Screen>
+        <View style={[screenStyles.scroll, styles.scroll]}>
+          <SurfaceCard style={styles.bodyCard}><SkeletonBlock label="Loading the request" lines={2} /></SurfaceCard>
+          <SurfaceCard style={styles.loadingThread}><SkeletonRows rows={3} avatar label="Loading the conversation" /></SurfaceCard>
+        </View>
+      </Screen>
     );
   }
 
   if (loadError || !ticket) {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-        <AppBackdrop />
+      <Screen>
         <View style={styles.errorState}>
           <EmptyState
             title="Request unavailable"
             message={loadError ?? 'This request is no longer available.'}
             icon={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+            action={{ label: canManage ? 'Back to the queue' : 'Back to my requests', onPress: goBack }}
           />
-          <Pressable onPress={goBack} style={[styles.secondaryButton, { backgroundColor: colors.backgroundSelected }]}>
-            <Text style={[styles.secondaryButtonText, { color: colors.primary }]}>Back to workspace</Text>
-          </Pressable>
         </View>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
-  const statusTone = STATUS_TONE[ticket.status] ?? 'muted';
-  const next = NEXT_STATUS[ticket.status];
+  const status = isTicketStatus(ticket.status) ? ticket.status : null;
+  const reference = requestReference(ticket);
+  const isOwner = ticket.student_id === userId;
+  const resolved = status === 'resolved';
+  const canStudentWrite = isOwner && profile?.hasActiveCasAccess === true;
+  const latestRequest = [...messages].reverse().find(message => message.kind === 'info_request');
 
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <AppBackdrop />
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-        contentContainerStyle={styles.scroll}>
-        <View style={styles.topBar}>
-          <IconButton
-            icon={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-            onPress={goBack}
-            label="Back to workspace"
-            bg={colors.muted}
-            color={colors.textSecondary}
-          />
-          <View style={styles.topBarBadges}>
-            <StatusBadge label={`${ticket.priority} priority`} tone={ticket.priority === 'urgent' ? 'error' : 'muted'} />
-            <StatusBadge label={STATUS_LABEL[ticket.status] ?? ticket.status} tone={statusTone} />
-          </View>
+  const mainColumn = (
+    <View style={[styles.column, wide && styles.mainColumnWide]}>
+      {isOwner ? <VisitCallCard ticketId={ticket.id} showLink={false} /> : null}
+      <SurfaceCard style={styles.stageCard}>
+        <View style={styles.stageHead}>
+          <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Current stage</Text>
+          <Text style={[styles.stamp, { color: colors.textSecondary }]}>Updated {formatRelative(ticket.updated_at)}</Text>
         </View>
-
-        {showCreated ? (
-          <View style={[styles.infoBox, { backgroundColor: colors.softBlue }]}>
-            <Text style={[styles.infoText, { color: colors.primary }]}>Request submitted successfully. This page is your tracking record.</Text>
-          </View>
+        <LifecycleRail status={ticket.status} />
+        {status ? <Text style={[styles.stageMeaning, { color: colors.text }]}>{(canManage ? STATUS_MEANING_STAFF : STATUS_MEANING)[status]}</Text> : null}
+        {canUpdate && status === 'submitted' ? (
+          <ActionButton label="Start evaluation" icon={{ ios: 'play', android: 'arrow_forward', web: 'arrow_forward' }} onPress={startEvaluation} loading={starting} style={styles.inlineAction} />
         ) : null}
+      </SurfaceCard>
 
-        <SurfaceCard style={styles.primaryCard}>
-          <View style={styles.detailHeader}>
-            <View style={styles.detailHeaderCopy}>
-              <Text style={[styles.reference, { color: colors.primary }]}>{shortRef(ticket.id)}</Text>
-              <Text style={[styles.detailTitle, { color: colors.navy }]}>{formatCategory(ticket.category)}</Text>
-              <Text style={[styles.detailSubtitle, { color: colors.textSecondary }]}>Submitted {formatDateTime(ticket.created_at)}</Text>
-            </View>
-            <View style={[styles.detailIcon, { backgroundColor: colors.softBlue }]}>
-              <AcademicIcon name={{ ios: 'doc.text', android: 'description', web: 'description' }} color={colors.primary} size={24} />
-            </View>
-          </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          <Text style={[styles.description, { color: colors.text }]}>{ticket.description}</Text>
-          {ticket.public_note ? (
-            <View style={[styles.noteBox, { backgroundColor: colors.successBg }]}>
-              <Text style={[styles.noteLabel, { color: colors.success }]}>Student-visible update</Text>
-              <Text style={[styles.noteText, { color: colors.text }]}>{ticket.public_note}</Text>
-            </View>
-          ) : null}
-        </SurfaceCard>
+      {isOwner && status === 'action_required' ? (
+        <Notice
+          tone="warning"
+          title="CAS staff needs more information from you"
+          message={latestRequest ? `“${latestRequest.body}” Reply below; your request returns to staff as soon as you send it.` : 'Reply below; your request returns to staff as soon as you send it.'}
+        />
+      ) : null}
 
-        {actionMessage ? (
-          <View style={[styles.successBox, { backgroundColor: colors.successBg }]}>
-            <Text style={[styles.successText, { color: colors.success }]}>{actionMessage}</Text>
-          </View>
+      <SurfaceCard style={styles.bodyCard}>
+        <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>{isOwner ? 'What you submitted' : 'Student’s concern'}</Text>
+        <Text style={[styles.description, { color: colors.text }]} selectable>{ticket.description}</Text>
+        {ticket.origin === 'ai_escalation' ? (
+          <Text style={[styles.cardHint, { color: colors.textSecondary }]}>Sent from the CAS assistant when it could not answer.</Text>
         ) : null}
-        {actionError ? (
-          <View style={[styles.errorBox, { backgroundColor: colors.errorBg }]}>
-            <Text style={[styles.errorText, { color: colors.error }]}>{actionError}</Text>
-          </View>
-        ) : null}
-
-        <BentoGrid>
-          <BentoPanel size="wide">
-            <SurfaceCard style={styles.panelCard}>
-              <View style={styles.sectionHeading}>
-                <View style={[styles.sectionIcon, { backgroundColor: colors.softBlue }]}>
-                  <AcademicIcon name={{ ios: 'clock', android: 'schedule', web: 'schedule' }} color={colors.primary} size={19} />
-                </View>
-                <View style={styles.sectionHeadingCopy}>
-                  <Text style={[styles.sectionTitle, { color: colors.navy }]}>Verified activity</Text>
-                  <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>Status metadata and authorized records available to this role.</Text>
-                </View>
-              </View>
-              {timeline.length ? timeline.map(item => (
-                <View key={item.id} style={styles.timelineItem}>
-                  <View style={[styles.timelineDot, { backgroundColor: colors.primary }]} />
-                  <View style={styles.timelineCopy}>
-                    <Text style={[styles.timelineTitle, { color: colors.navy }]}>{item.title}</Text>
-                    <Text style={[styles.timelineDetail, { color: colors.textSecondary }]}>{item.detail}</Text>
-                    <Text style={[styles.timelineDate, { color: colors.textTertiary }]}>{formatDateTime(item.createdAt)}</Text>
-                  </View>
-                </View>
-              )) : (
-                <Text style={[styles.mutedText, { color: colors.textSecondary }]}>No additional activity is available for this request.</Text>
-              )}
-            </SurfaceCard>
-          </BentoPanel>
-
-          <BentoPanel size="compact">
-            <SurfaceCard style={styles.panelCard}>
-              <Text style={[styles.sectionTitle, { color: colors.navy }]}>Request record</Text>
-              <View style={styles.metadataList}>
-                <MetadataRow label="Reference" value={shortRef(ticket.id)} />
-                <MetadataRow label="Category" value={formatCategory(ticket.category)} />
-                <MetadataRow label="Current status" value={STATUS_LABEL[ticket.status] ?? ticket.status} />
-                <MetadataRow label="Priority" value={formatCategory(ticket.priority)} />
-                <MetadataRow label="Last updated" value={formatDateTime(ticket.updated_at)} />
-                {ticket.resolved_at ? <MetadataRow label="Resolved" value={formatDateTime(ticket.resolved_at)} /> : null}
-                {ticket.assigned_office ? <MetadataRow label="Assigned office" value={ticket.assigned_office} /> : null}
-              </View>
-            </SurfaceCard>
-
-            {canUpdate ? (
-              <SurfaceCard style={styles.panelCard} accent={ticket.status === 'action_required' ? 'error' : 'blue'}>
-                <Text style={[styles.sectionTitle, { color: colors.navy }]}>Authorized action</Text>
-                <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>Only the existing next transition is available.</Text>
-                {next ? (
-                  <Pressable
-                    onPress={advanceStatus}
-                    disabled={updating}
-                    style={({ pressed }) => [styles.primaryButton, { backgroundColor: colors.primary }, (pressed || updating) && styles.pressed]}>
-                    {updating ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>{NEXT_LABEL[ticket.status]}</Text>}
-                  </Pressable>
-                ) : (
-                  <StatusBadge label="No further transition" tone="success" />
-                )}
-              </SurfaceCard>
-            ) : null}
-
-            {canManage && student ? (
-              <SurfaceCard style={styles.panelCard}>
-                <Text style={[styles.sectionTitle, { color: colors.navy }]}>Student context</Text>
-                <View style={styles.studentRow}>
-                  <View style={[styles.studentAvatar, { backgroundColor: colors.softBlue }]}>
-                    <AcademicIcon name={{ ios: 'person', android: 'person', web: 'person' }} color={colors.primary} size={19} />
-                  </View>
-                  <View style={styles.studentCopy}>
-                    <Text style={[styles.studentName, { color: colors.navy }]}>{student.display_name}</Text>
-                    <Text style={[styles.studentEmail, { color: colors.textSecondary }]}>{student.email}</Text>
-                    {student.student_number ? <Text style={[styles.studentEmail, { color: colors.textTertiary }]}>{student.student_number}</Text> : null}
-                  </View>
-                </View>
-              </SurfaceCard>
-            ) : null}
-          </BentoPanel>
-        </BentoGrid>
-
-        <View style={[styles.securityNote, { backgroundColor: colors.muted }]}>
-          <AcademicIcon name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} color={colors.textSecondary} size={16} />
-          <Text style={[styles.securityText, { color: colors.textSecondary }]}>
-            {canManage ? 'Staff-only notes and routing data remain protected by existing database policies.' : 'Only requests owned by your account are shown here.'}
+        <View style={[styles.threadHead, { borderTopColor: colors.border }]}>
+          <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Conversation</Text>
+          <Text style={[styles.cardHint, { color: colors.textSecondary }]}>
+            {canManage ? 'Messages here are visible to the student.' : 'Messages between you and the CAS office about this request.'}
           </Text>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+        <TicketThread messages={messages} viewerId={userId} />
+        {status && !resolved && (canStudentWrite || canUpdate) ? (
+          <TicketComposer ticketId={ticket.id} status={status} role={canStudentWrite ? 'student' : 'staff'} onDone={afterAction} />
+        ) : null}
+        {resolved ? (
+          <TicketOutcomeCard
+            ticketId={ticket.id}
+            outcome={ticket.student_outcome}
+            resolvedAt={ticket.resolved_at}
+            canAnswer={canStudentWrite}
+            isOwner={isOwner}
+            onDone={afterAction}
+          />
+        ) : null}
+      </SurfaceCard>
+
+      {canManage ? <InternalNotes ticketId={ticket.id} canWrite={canUpdate} /> : null}
+
+      <SurfaceCard style={styles.bodyCard}>
+        <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Status history</Text>
+        <View role="list" style={styles.timeline}>
+          {history.length === 0 ? (
+            <Text style={[styles.cardHint, { color: colors.textSecondary }]}>Submitted {formatDateTime(ticket.created_at)}.</Text>
+          ) : history.map((item, index) => (
+            <View key={item.id} role="listitem" style={styles.timelineRow}>
+              <View style={styles.timelineGutter}>
+                <View style={[styles.timelineDot, { backgroundColor: ticketStatusColor(item.status, colors) }]} />
+                {index < history.length - 1 ? <View style={[styles.timelineLine, { backgroundColor: colors.border }]} /> : null}
+              </View>
+              <View style={[styles.timelineCopy, index === history.length - 1 && styles.timelineLast]}>
+                <Text style={[styles.timelineTitle, { color: colors.navy }]}>
+                  {index === 0 ? 'Submitted' : `Moved to ${statusLabel(item.status)}`}
+                  {canManage && item.actor ? ` by ${item.actor.display_name}` : ''}
+                </Text>
+                <Text style={[styles.timelineDate, { color: colors.textSecondary }]}>{formatDateTime(item.entered_at)}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      </SurfaceCard>
+    </View>
+  );
+
+  const sideColumn = (
+    <View style={[styles.column, wide && styles.sideColumn]}>
+      {canManage ? <TicketVisitCard ticketId={ticket.id} canUpdate={canUpdate} resolved={resolved} /> : null}
+      {canManage ? (
+        <TicketHandlingCard
+          ticketId={ticket.id}
+          assignedTo={ticket.assigned_to}
+          flagged={ticket.flagged}
+          viewerId={userId}
+          canUpdate={canUpdate}
+          resolved={resolved}
+          onChanged={afterAction}
+        />
+      ) : null}
+
+      <SurfaceCard style={styles.bodyCard}>
+        <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Files</Text>
+        <TicketAttachments
+          ticketId={ticket.id}
+          canUpload={!resolved && (canStudentWrite || canUpdate)}
+          refreshKey={`${filesVersion}`}
+          onUploaded={() => { void fetchTicket(); }}
+        />
+      </SurfaceCard>
+
+      <SurfaceCard style={styles.bodyCard}>
+        <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Request record</Text>
+        <View>
+          <KeyValueRow label="Reference" value={reference} />
+          <KeyValueRow label="Type" value={labelOf(ticket.category)} />
+          <KeyValueRow label="Submitted" value={formatDateTime(ticket.created_at)} />
+          <KeyValueRow label="Last updated" value={formatDateTime(ticket.updated_at)} />
+          {ticket.resolved_at ? <KeyValueRow label="Resolved" value={formatDateTime(ticket.resolved_at)} /> : null}
+        </View>
+        {canUpdate && profile?.role === 'staff' && ticket.state === 'active' && !resolved ? (
+          <CategoryCorrection key={`${ticket.id}:${ticket.category}:${ticket.updated_at}`} ticket={ticket} onSaved={() => afterAction('Request type corrected.')} />
+        ) : null}
+      </SurfaceCard>
+
+      {canManage && student ? (
+        <SurfaceCard style={styles.bodyCard}>
+          <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Student</Text>
+          <View style={styles.studentRow}>
+            <Avatar name={student.display_name} size={40} />
+            <View style={styles.studentCopy}>
+              <Text style={[styles.studentName, { color: colors.navy }]}>{student.display_name}</Text>
+              <Text style={[styles.studentMeta, { color: colors.textSecondary }]} selectable>{student.email}</Text>
+              {student.student_number ? <Text style={[styles.studentMeta, { color: colors.textSecondary }]}>Student no. {student.student_number}</Text> : null}
+            </View>
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      <View style={styles.privacy}>
+        <AcademicIcon name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} color={colors.textSecondary} size={15} />
+        <Text style={[styles.privacyText, { color: colors.textSecondary }]}>
+          {canManage ? 'Internal notes are visible to CAS staff and administrators only.' : 'Only you and authorized CAS staff can see this request and its files.'}
+        </Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <Screen>
+      <KeyboardScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={[screenStyles.scroll, styles.scroll]}>
+        <View style={styles.header}>
+          <IconButton icon={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }} onPress={goBack} label={canManage ? 'Back to the queue' : 'Back to my requests'} />
+          <View style={styles.headerCopy}>
+            <Text {...heading(1)} style={[styles.headerTitle, { color: colors.navy }]}>{labelOf(ticket.category)}</Text>
+            <Text style={[styles.headerMeta, { color: colors.textSecondary }]}>
+              <Text style={[styles.headerRef, { color: colors.navy }]}>{reference}</Text>, submitted {formatDateTime(ticket.created_at)}
+            </Text>
+          </View>
+          {canManage && ticket.flagged ? <StatusBadge label="Flagged" tone="warning" /> : null}
+        </View>
+
+        {created === '1' ? <Notice tone="success" message={`Request ${reference} submitted. Current status: Submitted. You will be notified when it changes.`} /> : null}
+        {created === 'existing' ? <Notice tone="info" message={`This request was already submitted, so it was not sent twice. It is ${reference}.`} /> : null}
+        {uploadFailed > 0 ? (
+          <Notice tone="warning" message={`${uploadFailed} file${uploadFailed === 1 ? ' was' : 's were'} not attached. Attach ${uploadFailed === 1 ? 'it' : 'them'} again under Files.`} />
+        ) : null}
+        {actionMessage ? <Notice tone="success" message={actionMessage} action={{ label: 'Dismiss', onPress: () => setActionMessage(null) }} /> : null}
+        {actionError ? <Notice tone="error" message={actionError} /> : null}
+
+        <View style={[styles.columns, wide && styles.columnsWide]}>
+          {mainColumn}
+          {sideColumn}
+        </View>
+      </KeyboardScrollView>
+    </Screen>
   );
 }
 
-function MetadataRow({ label, value }: { label: string; value: string }) {
-  const colors = useTheme();
+/** Staff working notes: attributed to the author by the database and never edited or deleted. */
+function InternalNotes({ ticketId, canWrite }: { ticketId: string; canWrite: boolean }) {
+  const { colors } = useAppTheme();
+  const [notes, setNotes] = useState<NoteRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { data, error: loadError } = await supabase
+      .from('ticket_internal_notes')
+      .select('id, note, created_at, author:author_id(display_name)')
+      .eq('ticket_id', ticketId)
+      .order('created_at', { ascending: true });
+    setError(loadError ? describeError(loadError, 'Internal notes could not be loaded.') : null);
+    setNotes((data as unknown as NoteRow[] | null) ?? []);
+    setLoading(false);
+  }, [ticketId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function save() {
+    const note = draft.trim();
+    if (!note || saving) return;
+    setSaving(true);
+    setError(null);
+    const { error: insertError } = await supabase.from('ticket_internal_notes').insert({ ticket_id: ticketId, note });
+    setSaving(false);
+    if (insertError) {
+      setError(describeError(insertError, 'The note was not saved. Your text is kept; try again.'));
+      return;
+    }
+    setDraft('');
+    await load();
+  }
+
   return (
-    <View style={styles.metadataRow}>
-      <Text style={[styles.metadataLabel, { color: colors.textSecondary }]}>{label}</Text>
-      <Text style={[styles.metadataValue, { color: colors.navy }]} numberOfLines={2}>{value}</Text>
+    <SurfaceCard style={styles.bodyCard}>
+      <View style={styles.stageHead}>
+        <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Internal notes</Text>
+        <StatusBadge label="Staff only" tone="warning" />
+      </View>
+      <Text style={[styles.cardHint, { color: colors.textSecondary }]}>Never shown to the student. Notes are signed with your name and cannot be edited later.</Text>
+      {loading ? <SkeletonBlock label="Loading internal notes" lines={1} /> : notes.length === 0 ? (
+        <Text style={[styles.cardHint, { color: colors.textSecondary }]}>No notes yet.</Text>
+      ) : notes.map(note => (
+        <View key={note.id} style={[styles.note, { backgroundColor: colors.surfaceMuted }]}>
+          <Text style={[styles.noteMeta, { color: colors.textSecondary }]}>{note.author?.display_name ?? 'CAS staff'}, {formatDateTime(note.created_at)}</Text>
+          <Text style={[styles.noteText, { color: colors.text }]}>{note.note}</Text>
+        </View>
+      ))}
+      {error ? <Notice tone="error" message={error} /> : null}
+      {canWrite ? (
+        <>
+          <TextField label="Add a note" value={draft} onChangeText={setDraft} multiline maxLength={2000} placeholder="e.g. Checked prerequisite record; waiting for the chair's input." />
+          <ActionButton label="Save note" variant="secondary" icon={{ ios: 'square.and.pencil', android: 'edit_note', web: 'edit_note' }} onPress={save} loading={saving} disabled={!draft.trim()} style={styles.noteButton} />
+        </>
+      ) : null}
+    </SurfaceCard>
+  );
+}
+
+function CategoryCorrection({ ticket, onSaved }: { ticket: TicketRow; onSaved: () => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    if (!choice || choice === ticket.category || saving) return;
+    setError(null);
+    setSaving(true);
+    const result = await supabase.rpc('correct_advising_ticket_category', {
+      p_ticket_id: ticket.id, p_expected_category: ticket.category,
+      p_expected_updated_at: ticket.updated_at, p_category: choice,
+    });
+    setSaving(false);
+    if (result.error) {
+      const conflict = result.error.code === 'P0002' || result.error.code === '40001';
+      setError(conflict
+        ? 'This request changed while you were editing. Refresh, review its type and try again.'
+        : describeError(result.error, 'The request type was not corrected. Refresh and try again.'));
+      return;
+    }
+    setEditing(false);
+    await onSaved();
+  }
+
+  if (!editing) return <ActionButton label="Correct request type" variant="ghost" size="sm" flush onPress={() => { setChoice(null); setError(null); setEditing(true); }} />;
+  return (
+    <View style={styles.correction}>
+      <TicketCategoryPicker value={choice ?? ticket.category} onChange={setChoice} disabled={saving} />
+      {error ? <Notice tone="error" message={error} /> : null}
+      <View style={styles.confirmActions}>
+        <ActionButton label="Cancel" variant="secondary" size="sm" onPress={() => setEditing(false)} disabled={saving} />
+        <ActionButton label="Save type" size="sm" onPress={save} loading={saving} disabled={!choice || choice === ticket.category} />
+      </View>
     </View>
   );
 }
 
-export default function TicketDetailScreen({ ticketId, showCreated = false }: { ticketId: string | undefined; showCreated?: boolean }) {
+export default function TicketDetailScreen({ ticketId, created = null, uploadFailed = 0 }: {
+  ticketId: string | undefined;
+  created?: string | null;
+  uploadFailed?: number;
+}) {
   return (
     <RoleGuard allowed={['student', 'staff', 'super_admin']}>
-      <TicketDetailContent ticketId={ticketId} showCreated={showCreated} />
+      <TicketDetailContent ticketId={ticketId} created={created} uploadFailed={uploadFailed} />
     </RoleGuard>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  scroll: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.five,
-    paddingBottom: 152,
-    gap: Spacing.three,
-  },
-  loader: { marginTop: Spacing.five },
-  errorState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.three, gap: Spacing.three },
-  topBar: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  topBarBadges: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 7, flex: 1 },
-  infoBox: { borderRadius: 13, padding: 12 },
-  infoText: { fontSize: 13, fontWeight: '500', lineHeight: 19 },
-  primaryCard: { gap: Spacing.three, padding: Spacing.four },
-  detailHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: Spacing.three },
-  detailHeaderCopy: { flex: 1, gap: 4 },
-  reference: { fontSize: 13, fontWeight: '600', letterSpacing: 0.35 },
-  detailTitle: { fontSize: 25, lineHeight: 31, fontWeight: '600', letterSpacing: -0.45 },
-  detailSubtitle: { fontSize: 13, lineHeight: 19 },
-  detailIcon: { width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  divider: { height: 1, width: '100%' },
-  description: { fontSize: 15, lineHeight: 23 },
-  noteBox: { borderRadius: 13, padding: Spacing.three, gap: 5 },
-  noteLabel: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.35 },
-  noteText: { fontSize: 14, lineHeight: 21 },
-  successBox: { borderRadius: 13, padding: 12 },
-  successText: { fontSize: 13, fontWeight: '500' },
-  errorBox: { borderRadius: 13, padding: 12 },
-  errorText: { fontSize: 13, fontWeight: '500' },
-  panelCard: { gap: Spacing.three, padding: Spacing.three },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sectionIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  sectionHeadingCopy: { flex: 1, gap: 2 },
-  sectionTitle: { fontSize: 16, fontWeight: '600' },
-  sectionSubtitle: { fontSize: 12, lineHeight: 18 },
-  timelineItem: { flexDirection: 'row', gap: 12, paddingLeft: 4 },
-  timelineDot: { width: 9, height: 9, borderRadius: 5, marginTop: 5 },
-  timelineCopy: { flex: 1, gap: 2 },
-  timelineTitle: { fontSize: 14, fontWeight: '600' },
-  timelineDetail: { fontSize: 13, lineHeight: 19 },
-  timelineDate: { fontSize: 11, marginTop: 2 },
-  mutedText: { fontSize: 13, lineHeight: 19 },
-  metadataList: { gap: 10 },
-  metadataRow: { gap: 2 },
-  metadataLabel: { fontSize: 11, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.3 },
-  metadataValue: { fontSize: 13, lineHeight: 18, fontWeight: '400' },
-  primaryButton: { minHeight: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13 },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
-  secondaryButton: { minHeight: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  secondaryButtonText: { fontSize: 13, fontWeight: '500' },
-  studentRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  studentAvatar: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  studentCopy: { flex: 1, gap: 2 },
-  studentName: { fontSize: 13, fontWeight: '600' },
-  studentEmail: { fontSize: 11, lineHeight: 16 },
-  securityNote: { minHeight: 42, borderRadius: 13, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  securityText: { flex: 1, fontSize: 11, lineHeight: 16 },
-  pressed: { opacity: 0.82, transform: [{ scale: 0.985 }] },
+  scroll: { gap: Spacing.three },
+  loadingThread: { padding: 0 },
+  errorState: { flex: 1, justifyContent: 'center', padding: Spacing.three, maxWidth: 560, width: '100%', alignSelf: 'center' },
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.two },
+  headerCopy: { flex: 1, minWidth: 0, gap: 4 },
+  headerRef: { fontWeight: '600' },
+  headerTitle: { fontFamily: Fonts.display, fontSize: TypeScale.display, lineHeight: 40, fontWeight: '500', letterSpacing: -0.9 },
+  headerMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  columns: { gap: Spacing.three },
+  columnsWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  // Columns stretch only side by side; stacked on a phone they take their content height,
+  // otherwise a shrunken column lets the next one draw over it.
+  column: { gap: Spacing.three, minWidth: 0 },
+  mainColumnWide: { flex: 1 },
+  sideColumn: { flex: 0.6 },
+  stageCard: { gap: Spacing.three, padding: Spacing.four },
+  stageHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
+  stageMeaning: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 24 },
+  inlineAction: { alignSelf: 'flex-start' },
+  stamp: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  bodyCard: { gap: Spacing.two, padding: Spacing.four },
+  cardTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.section, lineHeight: 25, fontWeight: '600' },
+  cardHint: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  description: { fontFamily: Fonts.sans, fontSize: 17, lineHeight: 28, maxWidth: ReadableWidth },
+  threadHead: { gap: 2, marginTop: Spacing.three, paddingTop: Spacing.three, borderTopWidth: 1 },
+  timeline: { marginTop: Spacing.one },
+  timelineRow: { flexDirection: 'row', gap: 12 },
+  timelineGutter: { width: 12, alignItems: 'center' },
+  timelineDot: { width: 10, height: 10, borderRadius: 5, marginTop: 6 },
+  timelineLine: { width: 2, flex: 1, marginVertical: 2 },
+  timelineCopy: { flex: 1, paddingBottom: Spacing.three, gap: 1 },
+  timelineLast: { paddingBottom: 0 },
+  timelineTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  timelineDate: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  confirmActions: { flexDirection: 'row', gap: Spacing.two, flexWrap: 'wrap' },
+  correction: { gap: Spacing.two, marginTop: Spacing.two },
+  studentRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  studentCopy: { flex: 1, minWidth: 0, gap: 1 },
+  studentName: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  studentMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  privacy: { paddingHorizontal: 4, flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  privacyText: { flex: 1, fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  note: { borderRadius: Radius.control, paddingHorizontal: 14, paddingVertical: 10, gap: 2 },
+  noteMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18, fontWeight: '600' },
+  noteText: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22 },
+  noteButton: { alignSelf: 'flex-start' },
 });

@@ -153,3 +153,103 @@ Before writing code: identify actual app roots, routes and components; compare e
 - Controlled authority: owner-only bootstrap is documented in `docs/reviewer/STEP2_ADMIN_AUTHORITY_IMPLEMENTATION.md` and was not executed. Authority-holder deletion/demotion and succession require controlled handling; no authority-write endpoint exists.
 - Validation boundary: local test/typecheck evidence is recorded in `STEP2_ADMIN_AUTHORITY_TEST_RESULTS.md`. No approved isolated database/runtime was available; SQL execution, real Auth/RLS/PostgREST and true concurrent-session acceptance remain BLOCKED/NOT RUN. Existing Gate A defects/risks remain unresolved, not overwritten by passing foundation tests.
 - Next boundary: await explicit Step 3 instruction. Provisioning/recovery/access requests/appointments remain unimplemented. Keep registration temporarily; closing all public signup methods at the provider boundary is mandatory for the later provisioning release.
+
+## 12. Inquiry classification prototype — 2026-11-24
+
+The team authorized six provisional inquiry categories and synthetic evaluation while the handbook and departmental interviews are unavailable. The ticket stores the human-selected category. Reusing the existing document and other category values preserves historical filtering. [Implementation and evaluation record](Backend/docs/inquiry-classification.md)
+
+The operator applied the reviewed four-argument staff correction RPC to `rueukwztuflgpuvopmlu` and reported all six hosted postflight checks true. Corrections require a strictly advancing persisted timestamp. The selected hosting design uses separate Vercel projects for Expo and Express. The packaged function passed local tests. Backend project creation and live acceptance await approval. [Current release report](docs/reviewer/AI_PHASE1_6_RELEASE_INTEGRATION.md)
+
+## 13. Redesign, workflow completion and Preview deployment — 2026-11-26
+
+The user supplied `CAS_ASSIST_MASTER_SYSTEM_CONTEXT.md` and authorized implementing its foreseen features, an academic redesign and deployment on the existing Vercel environment. The frontend now uses the exact four status labels from `Frontend/src/lib/tickets.ts`, staff transitions that match the database trigger, and the server wait estimate instead of a client calculation. It adds internal notes, a calendar, an inbox, AI escalation and a faculty cohort preview. No backend or hosted database change was made. [Change report](docs/reviewer/FRONTEND_REDESIGN_AND_WORKFLOW_COMPLETION.md)
+
+The redesign was deployed to Preview only, as `cas-assist-1uzzdup5i`, behind the branch alias. Production is unchanged. The `cas-assist` project root is `Frontend`, so deploys upload a clean staged copy of `Frontend/` files. Branch-scoped public build values must be passed explicitly because the staged copy has no git remote. Next work is listed in [the roadmap](docs/MASTER_SYSTEM_DEVELOPMENT_ROADMAP.md).
+
+## 14. Account access governance — 2026-11-26
+
+The user approved super-administrator controls and their migration. Read-only applies to students only. Former personnel are revoked (`archived_read_only` + `rejected` + Auth ban), because role-based policies would otherwise still let them read student records. Restore is Admin1-only, and every change writes an immutable `account_audit_events` row. The code is on Preview behind a new stable backend alias. Migration `202611260001_account_access_governance.sql` awaits operator application in the SQL Editor, and the frontend's stored `EXPO_PUBLIC_API_URL` still names the old backend. [Report](docs/reviewer/ACCOUNT_ACCESS_GOVERNANCE.md)
+
+## 15. Glass redesign and UI consistency — 2026-11-26
+
+The user asked for a glassmorphism interface, setting `DESIGN.md` aside for it, plus fixes for UI inconsistencies, and a deployment.
+
+**Doubled field border:** the global `:focus-visible` outline drew around bare inputs inside field shells; it is fixed in `global.css`.
+
+**Shared materials:** glass styling now comes from `glass()` and `fieldWell()` in `academic-ui.tsx`, with `SearchField` and `TextField` used for every entry.
+
+**Deployment:** Preview only, behind the branch alias. Production is unchanged.
+
+**Follow-up fix:** transparent pages let inactive tab screens show through on web, so `app-tabs.web.tsx` now hides unfocused scenes. Current Preview: `cas-assist-71n16t47x`. [Report](docs/reviewer/GLASS_REDESIGN_AND_UI_CONSISTENCY.md)
+
+## 16. Guide alignment replaces glass — 2026-11-26
+
+The user dropped glassmorphism for a guide: adaptive interfaces, purposeful motion, selective depth and translucency, accessibility, and data storytelling.
+
+**Three fixes:**
+- Dark-mode chip text (a static ink color).
+- Filters now live inside their own sections on Updates.
+- Inactive tab screens use `display: none`, because Reanimated's web entrance animations set `visibility: initial` and leaked through.
+
+**Lifecycle colors:** now blue, teal, orange and a neutral gray, validated for color-vision deficiency.
+
+**Current Preview:** `cas-assist-n9afz3r1i`. [Report](docs/reviewer/UI_GUIDE_ALIGNMENT_AND_FIXES.md)
+
+## 17. Dashboard reference redesign and official seal — 2026-11-27
+
+The user asked for the interface to follow three dashboard references and to use the official CAS seal as the logo. Only the look changed:
+- an ink rail and a rounded canvas on a sage backdrop
+- large Albert Sans titles
+- pill tabs and buttons
+- segmented stats cards
+- one sun-yellow highlight card per home screen
+
+**Fixed:**
+- The Admin tools double border: a JS focus outline on click, plus a hover border recolor and lift.
+- Duplicate metrics on the admin and staff homes.
+- A no-op faculty header link.
+- The Management tab bar overflowing the content.
+
+**Not changed:** native app icons.
+
+**Current Preview:** `cas-assist-gmb1gi57c`. The staging link file lives at the stage root, so deploy from there. [Report](docs/reviewer/DASHBOARD_REFERENCE_REDESIGN.md)
+
+## 18. Final specification, hosted migrations and student navigation — 2026-11-28
+
+**Governing document:** `docs/specification/CAS-ASSIST1-Full-Implementation-Prompt.txt`. Progress, owner actions and evidence live in `docs/MASTER_SYSTEM_FEATURE_INVENTORY_AND_ROADMAP.md`.
+
+**Hosted database:** the owner applied `202611260001` and `202611280001`–`0014`. `0015` (semester access gate) awaits approval. The hosted project differs from the repository baseline: the registry uses `rbac_role_tier` and `lifecycle_state` enums, and `vector` lives in `public`. Migrations therefore compare roles as text. Dense (embedding) retrieval was removed; keyword search is the only retrieval. Read-only check: `npm run verify-registry-hosted`.
+
+**Student navigation (spec §18):** Home, Requests, Services and Profile on every platform. The inbox opens from a header bell for every role, and there is no floating assistant button. Services lists only working services. Appointments and queues arrive in Phase 7. The CAS directory needs official data from the CAS office (owner action O10).
+
+## 19. Public test version and push-ready Android build — 2026-11-29
+
+**Test addresses:** website https://cas-assist-test.vercel.app and backend https://cas-assist-api-test.vercel.app (Vercel Preview deployments with fixed aliases; Production unchanged). The website's Preview backend address and the backend's Preview allowed origin point at each other's alias. Refresh by deploying a new Preview and moving the alias.
+
+**Website deploy method:** the `cas-assist` Vercel project includes files outside its root folder, so a deploy from the repository root could upload `.env.transfer` and the backend's `.env` files. The website is deployed from a clean copy of the Git-visible `Frontend/` files, with the three public build settings passed explicitly. The backend project uploads only `Backend/`.
+
+**Android push:** Firebase app `com.daviddino.casassist` is registered in project `cas-assist`. `google-services.json` stays out of Git and the website upload; EAS receives it as the secret file variable `GOOGLE_SERVICES_JSON` (preview). Native notifications use the `cas-assist` channel at high priority, with a seal-sun status-bar icon. The launcher icon, themed icon and splash now use the CAS seal (they were Expo's template). Still needed for delivery: the FCM v1 key in EAS (O3) and a physical phone.
+
+**Phone feedback (same day):** push failed with Expo `InvalidCredentials` until the FCM v1 key is in EAS (O3); the token registered fine. The Android dock is a custom solid component matching the phone-browser dock. Android edge-to-edge means the window no longer resizes for the keyboard, so form screens use `react-native-keyboard-controller` via `components/ui/keyboard.tsx` (plain views on web). Profile photos (migration `202611290001`, owner action O11) are private, visible to the owner and CAS office staff, and re-encoded on the device to strip location metadata. The same migration limits direct profile edits to display name and photo (email and student number were editable before). The app reads the photo path separately, so it still signs in on a database without the migration.
+
+**Second phone test (same day):** official notices come first on the student and faculty dashboards (owner decision). Side-by-side columns must not use `flex: 1` when stacked on a phone: a shrunken column lets the next card draw over it (seen on request detail and student Home). Panels with a fixed `flexBasis` wider than a phone must stack below 720 px (the New request form was cut off).
+
+## 20. Owner decisions on service features — 2026-11-29
+
+`[OWNER DECISION]`
+
+- **Reopening:** "I still need help" reopens a resolved advising request to Under Evaluation, within 7 days of resolution, with the student's note. The four research states are unchanged.
+- **Office hours:** CAS office hours are weekdays 8:00–17:00 with a 12:00–13:00 break (Asia/Manila), as stored in `system_settings.office_hours`. Students now see them in the office status banner.
+- **Overdue thresholds:** amber after 1 office day (480 office minutes) and red after 3 (1440) in Submitted or Under Evaluation (`system_settings.ticket_aging_thresholds`).
+- **Document follow-up retired:** the advising type is inactive. Document concerns, including follow-ups, use Document requests and their message thread.
+- **Standing approval:** after each frontend change, redeploy the test website https://cas-assist-test.vercel.app (built against https://cas-assist-api-test.vercel.app) and build a preview APK. Production, commits, pushes and database changes still need explicit approval.
+
+## 21. Interface pass over the web app — 2026-11-30
+
+`[OWNER REQUEST]` One cohesive interface over the existing app, using the frontend-design and animate skills. Presentation only: no new features, routes, permissions, API, database or dependency changes. Report: `docs/reviewer/INTERFACE_PASS_WEB_UI.md`. Rules: `DESIGN.md`, "Interface pass — 2026-11-30".
+
+- **Frontend defects found and fixed:** System analytics checked `/health` (the API serves `/api/health`), so it always reported the operations API as unavailable. Its "Queue active load" read a field the API does not return and always showed 0. The knowledge version history never finished loading when there were no versions.
+- **Invented or misleading text removed:** an "Urgent" badge on room changes that is not in the data, the fixed "CAS Assist v1.0" in Profile, and an analytics total that added unlike counts.
+- **Check new screens with hosted-shaped data:** announcements contain blank lines, rooms have no description, and the FAQ has eleven topics. Sample data did not show these layouts.
+- **Not deleted, waiting for approval:** `components/dashboard/dashboard-primitives.tsx` is unused.
+- **Source rollback:** nothing is committed, so `git checkout` would also discard earlier sessions' work. The source as it was before this pass is stored with the Vercel deployment `dpl_5g9jwYrxJzjoGFbyBqakPMK78Ait`.

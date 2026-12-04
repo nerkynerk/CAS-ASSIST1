@@ -15,3 +15,8 @@ export interface AuthenticatedUser {
 export interface AuthenticatedRequest extends Request {
   authUser: AuthenticatedUser;
 }
+
+/** The user attached by requireAuth, for handlers of any route signature. */
+export function authUserOf(req: Request): AuthenticatedUser {
+  return (req as AuthenticatedRequest).authUser;
+}

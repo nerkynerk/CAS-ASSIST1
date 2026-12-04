@@ -1,389 +1,306 @@
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
+  type PressableStateCallbackType,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ServiceQualityCard } from '@/components/dashboard/service-quality';
+import { useTicketCategories } from '@/components/tickets/ticket-category-picker';
 import {
-  Academic,
   AcademicIcon,
-  AppBackdrop,
-  EmptyState,
-  MetricCard,
+  ActionButton,
+  ListCard,
+  Notice,
   RoleHeroHeader,
   SectionHeader,
-  StatusBadge,
+  StatStrip,
   SurfaceCard,
-  formatCategory,
-  shortRef,
+  formatRelative,
+  heading,
+  rowFeedback,
 } from '@/components/ui/academic-ui';
-import { BentoGrid, BentoPanel, DashboardActionCard, dashboardActionGridStyles } from '@/components/dashboard/dashboard-primitives';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { LinkRow } from '@/components/ui/link-row';
+import { Screen, screenStyles } from '@/components/ui/screen';
+import { SkeletonBlock, SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
-import { useTheme } from '@/hooks/use-theme';
+import { useAppTheme } from '@/context/theme';
+import { apiConfigured } from '@/lib/api';
+import { dayGreeting } from '@/lib/dates';
+import { describeError } from '@/lib/errors';
+import { fetchOfficeSummary, formatOfficeDuration, type OfficeSummary } from '@/lib/queue';
+import { fetchStaffQueue, type QueueItem } from '@/lib/staff-queue';
 import { supabase } from '@/lib/supabase';
-import { apiGet } from '@/lib/api';
+import { STATUS_LABEL, requestReference, type TicketStatus } from '@/lib/tickets';
 
-interface TicketRow {
-  id: string;
-  category: string;
-  description: string;
-  status: string;
-  created_at: string;
-  student_id: { display_name: string; email: string } | null;
-}
+const STATUSES: TicketStatus[] = ['submitted', 'under_evaluation', 'action_required', 'resolved'];
 
-interface QueueAnalytics {
-  activeLoad: number;
-  arrivalsPerHour: number;
-  resolvedCount: number;
-  mostLikelyMinutes: number | null;
-  expectedTriangularMinutes: number | null;
-  estimateSource: string;
-  calculatedAt: string;
-}
-
-const STATUS_LABEL: Record<string, string> = {
-  submitted: 'Submitted',
-  under_evaluation: 'Under Evaluation',
-  action_required: 'Action Required',
-  resolved: 'Resolved',
-};
-
-const STATUS_TONE: Record<string, 'blue' | 'warning' | 'success' | 'muted'> = {
-  submitted: 'warning',
-  under_evaluation: 'blue',
-  action_required: 'warning',
-  resolved: 'success',
-};
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
-}
+const DOCUMENT_STAGES = [
+  ['submitted', 'Submitted'],
+  ['under_evaluation', 'Under evaluation'],
+  ['processing', 'Processing'],
+  ['ready_for_pickup', 'Ready for pickup'],
+  ['completed', 'Completed'],
+] as const;
 
 export default function StaffDashboard() {
   const router = useRouter();
   const { profile } = useAuth();
-  const theme = useTheme();
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  const { colors } = useAppTheme();
+  const { labelOf } = useTicketCategories();
+  const { width } = useWindowDimensions();
+  const wide = width >= Layout.wideBreakpoint;
+  const [counts, setCounts] = useState<Partial<Record<TicketStatus, number>>>({});
+  const [mine, setMine] = useState<number | null>(null);
   const [documentCounts, setDocumentCounts] = useState<Record<string, number>>({});
-  const [urgent, setUrgent] = useState<TicketRow[]>([]);
-  const [queueAnalytics, setQueueAnalytics] = useState<QueueAnalytics | null>(null);
-  const [queueError, setQueueError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<QueueItem[]>([]);
+  const [summary, setSummary] = useState<OfficeSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [failed, setFailed] = useState({ statuses: false, documents: false, oldest: false });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const fetchData = useCallback(async () => {
-    const [allTickets, urgentTickets, documents] = await Promise.all([
-      supabase
-        .from('advising_ticket_pipeline')
-        .select('status')
-        .eq('state', 'active'),
-      supabase
-        .from('advising_ticket_pipeline')
-        .select('id, category, description, status, created_at, student_id(display_name, email)')
-        .in('status', ['submitted', 'action_required'])
-        .eq('state', 'active')
-        .order('created_at', { ascending: true })
-        .limit(5),
-      supabase
-        .from('document_requests')
-        .select('status')
-        .eq('state', 'active'),
+    const statusCounts = STATUSES.map(status => supabase
+      .from('advising_ticket_pipeline').select('id', { count: 'exact', head: true }).eq('state', 'active').eq('status', status));
+    const documentCountsQuery = DOCUMENT_STAGES.map(([status]) => supabase
+      .from('document_requests').select('id', { count: 'exact', head: true }).eq('state', 'active').eq('status', status));
+    const [statusResults, documentResults, oldest, assigned] = await Promise.all([
+      Promise.all(statusCounts),
+      Promise.all(documentCountsQuery),
+      fetchStaffQueue({ status: 'submitted', sort: 'oldest', limit: 5 }).then(page => ({ page, error: null as unknown }), (error: unknown) => ({ page: null, error })),
+      fetchStaffQueue({ status: 'open', assignment: 'mine', limit: 1 }).then(page => page.total, () => null),
     ]);
-
-    const c: Record<string, number> = {};
-    for (const ticket of (allTickets.data ?? [])) {
-      c[ticket.status] = (c[ticket.status] ?? 0) + 1;
-    }
-    setCounts(c);
-    setUrgent((urgentTickets.data as unknown as TicketRow[]) ?? []);
-    setLoadError(allTickets.error || urgentTickets.error || documents.error
-      ? 'Some operational records could not be loaded. Pull down to retry.'
-      : null);
-    const documentStatusCounts: Record<string, number> = {};
-    for (const document of (documents.data ?? [])) {
-      documentStatusCounts[document.status] = (documentStatusCounts[document.status] ?? 0) + 1;
-    }
-    setDocumentCounts(documentStatusCounts);
+    const nextCounts: Partial<Record<TicketStatus, number>> = {};
+    STATUSES.forEach((status, index) => { nextCounts[status] = statusResults[index]?.count ?? 0; });
+    setCounts(nextCounts);
+    const nextDocuments: Record<string, number> = {};
+    DOCUMENT_STAGES.forEach(([status], index) => { nextDocuments[status] = documentResults[index]?.count ?? 0; });
+    setDocumentCounts(nextDocuments);
+    setWaiting(oldest.page?.items ?? []);
+    setMine(assigned);
+    const statusError = statusResults.find(result => result.error)?.error;
+    const documentError = documentResults.find(result => result.error)?.error;
+    setFailed({ statuses: Boolean(statusError), documents: Boolean(documentError), oldest: Boolean(oldest.error) });
+    const firstError = statusError ?? documentError ?? oldest.error;
+    setLoadError(firstError ? describeError(firstError, 'Some operational records could not be loaded. Try again.') : null);
   }, []);
 
-  const fetchQueueAnalytics = useCallback(async () => {
+  const fetchSummary = useCallback(async () => {
+    if (!apiConfigured) { setSummaryError('Queue analytics need the CAS Assist API, which is not configured for this build.'); return; }
     try {
-      const data = await apiGet<QueueAnalytics>('/api/queue/analytics?windowHours=168');
-      setQueueAnalytics(data);
-      setQueueError(null);
-    } catch {
-      setQueueAnalytics(null);
-      setQueueError('Queue analytics are unavailable. The optional operations API may not be configured.');
+      setSummary(await fetchOfficeSummary(30));
+      setSummaryError(null);
+    } catch (cause) {
+      setSummary(null);
+      setSummaryError(describeError(cause, 'Queue analytics could not be loaded right now.'));
     }
   }, []);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
     setLoading(true);
-    await Promise.all([fetchData(), fetchQueueAnalytics()]);
-    setLoading(false);
-  }, [fetchData, fetchQueueAnalytics]);
+    void Promise.all([fetchData(), fetchSummary()]).finally(() => setLoading(false));
+  }, [fetchData, fetchSummary]);
 
   async function onRefresh() {
     setRefreshing(true);
-    await Promise.all([fetchData(), fetchQueueAnalytics()]);
+    setRefreshKey(key => key + 1);
+    await Promise.all([fetchData(), fetchSummary()]);
     setRefreshing(false);
   }
 
-  useEffect(() => { void load(); }, [load]);
-
   const firstName = profile?.display_name?.split(' ')[0] ?? 'there';
-  const total = ['submitted', 'under_evaluation', 'action_required'].reduce((sum, status) => sum + (counts[status] ?? 0), 0);
-  const documentsInProgress = ['submitted', 'under_evaluation', 'action_required', 'processing']
-    .reduce((sum, status) => sum + (documentCounts[status] ?? 0), 0);
+  const documentsInProgress = ['submitted', 'under_evaluation', 'processing'].reduce((sum, status) => sum + (documentCounts[status] ?? 0), 0);
+  // First in, first served: the oldest submitted request is the one to open; the rest wait behind it.
+  const [next, ...behind] = waiting;
+  const known = (failedPart: boolean, value: number) => (loading || failedPart ? '–' : value);
+  const openTab = (tab: string) => router.navigate({ pathname: '/admin', params: { tab } });
+  const openQueue = () => openTab('tickets');
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-      <AppBackdrop />
+    <Screen>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}
-        contentContainerStyle={styles.scroll}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={screenStyles.scroll}>
         <RoleHeroHeader
-          label="CAS Assist Staff"
-          title={`Hello, ${firstName}`}
-          subtitle="Monitor daily CAS support operations."
+          title={`${dayGreeting()}, ${firstName}`}
+          subtitle="The advising queue, document requests and how the office is keeping up."
+          right={(
+            <>
+              <ActionButton label="Open advising queue" icon={{ ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' }} onPress={openQueue} />
+              <ActionButton label="Post announcement" variant="secondary" icon={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => openTab('announce')} />
+            </>
+          )}
         />
 
-        {loadError ? <View style={[styles.errorBox, { backgroundColor: theme.errorBg }]}><Text style={[styles.errorText, { color: theme.error }]}>{loadError}</Text></View> : null}
+        {loadError ? <Notice tone="error" message={loadError} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
+
+        <StatStrip
+          items={[
+            { label: STATUS_LABEL.submitted, value: known(failed.statuses, counts.submitted ?? 0), detail: 'Waiting to be opened', color: colors.statusSubmitted, onPress: openQueue },
+            { label: STATUS_LABEL.under_evaluation, value: known(failed.statuses, counts.under_evaluation ?? 0), detail: 'Being reviewed', color: colors.statusEvaluation, onPress: openQueue },
+            { label: STATUS_LABEL.action_required, value: known(failed.statuses, counts.action_required ?? 0), detail: 'Waiting on students', color: colors.statusAction, onPress: openQueue },
+            { label: 'Assigned to you', value: loading ? '–' : mine ?? '–', detail: 'Open requests', onPress: () => router.navigate({ pathname: '/admin', params: { tab: 'tickets', assignment: 'mine' } }) },
+            { label: 'Documents in progress', value: known(failed.documents, documentsInProgress), onPress: () => openTab('documents') },
+          ]}
+        />
 
         {loading ? (
-          <ActivityIndicator color={Academic.primary} style={styles.loader} />
-        ) : (
-          <>
-            <View style={styles.metricsRow}>
-              <MetricCard
-                label="Waiting requests"
-                value={counts.submitted ?? 0}
-                icon={{ ios: 'clock', android: 'schedule', web: 'schedule' }}
-                tone="warning"
-              />
-              <MetricCard
-                label="Currently serving"
-                value={counts.under_evaluation ?? 0}
-                icon={{ ios: 'person.2', android: 'groups', web: 'groups' }}
-                tone="blue"
-              />
-              <MetricCard
-                label="Action required"
-                value={counts.action_required ?? 0}
-                icon={{ ios: 'exclamationmark.circle', android: 'priority_high', web: 'priority_high' }}
-                tone="error"
-              />
-              <MetricCard
-                label="Completed"
-                value={counts.resolved ?? 0}
-                icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }}
-                tone="success"
-              />
-              <MetricCard
-                label="Documents processing"
-                value={documentsInProgress}
-                icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
-                tone="blue"
-              />
+          <SurfaceCard style={styles.listCard}><SkeletonRows rows={3} avatar label="Loading the advising queue" /></SurfaceCard>
+        ) : failed.oldest ? null : !next ? (
+          <SurfaceCard style={styles.clear}>
+            <AcademicIcon name={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }} color={colors.success} size={22} />
+            <View style={styles.rowCopy}>
+              <Text style={[styles.rowTitle, { color: colors.navy }]}>Nothing is waiting to be opened</Text>
+              <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>New submissions appear here first.</Text>
             </View>
-          </>
+          </SurfaceCard>
+        ) : (
+          <View style={[styles.line, wide && styles.lineWide]}>
+            <SurfaceCard tone="sun" style={[styles.next, wide && styles.nextWide]}>
+              <Text {...heading(2)} style={[styles.nextLabel, { color: colors.onSun }]}>Next in line</Text>
+              <View style={styles.nextCopy}>
+                <Text style={[styles.nextTitle, { color: colors.onSun }]}>{labelOf(next.category)}</Text>
+                <Text style={[styles.nextMeta, { color: colors.onSun }]}>{next.student_name}</Text>
+                <Text style={[styles.nextMeta, { color: colors.onSunMuted }]}>{requestReference(next)}, submitted {formatRelative(next.created_at).toLowerCase()}</Text>
+              </View>
+              <Pressable
+                onPress={() => router.push(`/ticket/${next.id}` as Href)}
+                accessibilityRole="link"
+                accessibilityLabel={`Open request ${requestReference(next)}, ${labelOf(next.category)}, from ${next.student_name}`}
+                style={(state: PressableStateCallbackType & { hovered?: boolean }) => [styles.nextButton, { backgroundColor: colors.onSun, opacity: state.hovered ? 0.88 : 1 }, state.pressed && styles.pressed]}>
+                <Text style={[styles.nextButtonText, { color: colors.sun }]}>Open request</Text>
+              </Pressable>
+            </SurfaceCard>
+            <View style={[screenStyles.section, wide && styles.behind]}>
+              <SectionHeader title="Also waiting" description="Submitted requests, oldest first. First in, first served." />
+              {behind.length === 0 ? (
+                <Text style={[styles.quiet, { color: colors.textSecondary }]}>No other request is waiting to be opened.</Text>
+              ) : (
+                <ListCard>
+                  {behind.map((ticket, index) => (
+                    <Pressable
+                      key={ticket.id}
+                      onPress={() => router.push(`/ticket/${ticket.id}` as Href)}
+                      accessibilityRole="link"
+                      style={(state: PressableStateCallbackType & { hovered?: boolean }) => [styles.row, rowFeedback(colors, state)]}>
+                      <View style={[styles.place, { borderColor: colors.borderStrong }]}>
+                        <Text style={[styles.placeText, { color: colors.navy }]}>{index + 2}</Text>
+                      </View>
+                      <View style={styles.rowCopy}>
+                        <Text style={[styles.rowTitle, { color: colors.navy }]} numberOfLines={1}>{labelOf(ticket.category)}</Text>
+                        <Text style={[styles.rowMeta, { color: colors.textSecondary }]} numberOfLines={2}>
+                          {ticket.student_name}, {requestReference(ticket)}, {formatRelative(ticket.created_at).toLowerCase()}
+                        </Text>
+                      </View>
+                      <AcademicIcon name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={18} color={colors.textTertiary} />
+                    </Pressable>
+                  ))}
+                </ListCard>
+              )}
+            </View>
+          </View>
         )}
 
-        <SectionHeader title="Operations" action={`${total} active`} onAction={() => router.navigate('/admin')} />
-        <View style={dashboardActionGridStyles.grid}>
-          <DashboardActionCard
-            label="Manage Queue"
-            caption="Process existing assistance requests."
-            size="wide"
-            icon={{ ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'tickets' } })}
-          />
-          <DashboardActionCard
-            label="Post Announcement"
-            caption="Share an authorized department update."
-            icon={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'announce' } })}
-          />
-          <DashboardActionCard
-            label="Document Requests"
-            caption="Open the existing processing queue."
-            icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'documents' } })}
-          />
-          <DashboardActionCard
-            label="View Updates"
-            caption="Read current department announcements."
-            icon={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
-            onPress={() => router.navigate('/explore')}
-          />
+        <View style={[styles.panels, wide && styles.panelsWide]}>
+          <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
+            <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Queue monitor</Text>
+            {summaryError ? (
+              <Text style={[styles.panelNote, { color: colors.textSecondary }]}>{summaryError}</Text>
+            ) : summary ? (
+              <>
+                <View>
+                  <Fact label="New requests per office day" value={summary.arrivalsPerOfficeDay === null ? '–' : String(summary.arrivalsPerOfficeDay)} first />
+                  <Fact label="Typical wait to be opened" value={summary.waitToStart ? formatOfficeDuration(summary.waitToStart.median, summary.officeHours) : '–'} />
+                  <Fact label="Typical review time" value={summary.service ? formatOfficeDuration(summary.service.expected, summary.officeHours) : '–'} />
+                </View>
+                <Text style={[styles.panelNote, { color: colors.textSecondary }]}>
+                  {summary.littleLaw
+                    ? `By Little's Law, a request currently spends ${formatOfficeDuration(summary.littleLaw.averageOfficeMinutes, summary.officeHours).toLowerCase()} in the queue on average (${summary.littleLaw.openRequests} open, ${summary.littleLaw.arrivalsPerOfficeHour} arriving per office hour).`
+                    : 'Too few requests in this period for a Little\'s Law estimate.'}
+                  {' '}Last 30 days, office hours only. Estimates, not guarantees.
+                </Text>
+              </>
+            ) : <SkeletonBlock label="Loading the queue monitor" lines={3} />}
+          </SurfaceCard>
+          <ServiceQualityCard onOpenQueue={openQueue} refreshKey={refreshKey} style={wide ? styles.panelWide : undefined} />
+          <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
+            <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Document requests</Text>
+            <View>
+              {DOCUMENT_STAGES.map(([status, label], index) => (
+                <Fact key={status} label={label} value={String(known(failed.documents, documentCounts[status] ?? 0))} first={index === 0} />
+              ))}
+            </View>
+          </SurfaceCard>
         </View>
 
-        <BentoGrid style={styles.operationsGrid}>
-          <BentoPanel size="medium" style={styles.operationsPanel}>
-            <SectionHeader
-              title="Queue monitor"
-              action="Open ticket queue"
-              onAction={() => router.navigate({ pathname: '/admin', params: { tab: 'tickets' } })}
-            />
-            {queueError ? (
-              <EmptyState
-                title="Queue analytics unavailable"
-                message={queueError}
-                icon={{ ios: 'chart.bar.xaxis', android: 'analytics', web: 'analytics' }}
-              />
-            ) : queueAnalytics ? (
-              <>
-                <View style={styles.queueStatGrid}>
-                  <View style={[styles.queueStat, { backgroundColor: theme.softBlue }]}>
-                    <Text style={[styles.queueStatValue, { color: theme.navy }]}>{queueAnalytics.activeLoad}</Text>
-                    <Text style={[styles.queueStatLabel, { color: theme.textSecondary }]}>Active load</Text>
-                  </View>
-                  <View style={[styles.queueStat, { backgroundColor: theme.warningBg }]}>
-                    <Text style={[styles.queueStatValue, { color: theme.navy }]}>{queueAnalytics.arrivalsPerHour.toFixed(2)}</Text>
-                    <Text style={[styles.queueStatLabel, { color: theme.textSecondary }]}>Arrivals / hour</Text>
-                  </View>
-                  <View style={[styles.queueStat, { backgroundColor: theme.successBg }]}>
-                    <Text style={[styles.queueStatValue, { color: theme.navy }]}>{queueAnalytics.resolvedCount}</Text>
-                    <Text style={[styles.queueStatLabel, { color: theme.textSecondary }]}>Resolved in window</Text>
-                  </View>
-                </View>
-                <Text style={[styles.queueMethod, { color: theme.textSecondary }]}>Estimated service time: {queueAnalytics.expectedTriangularMinutes ?? queueAnalytics.mostLikelyMinutes ?? '—'} min · {queueAnalytics.estimateSource.replace('_', ' ')}</Text>
-              </>
-            ) : (
-              <ActivityIndicator color={theme.primary} style={styles.loader} />
-            )}
-          </BentoPanel>
-          <BentoPanel size="medium" style={styles.operationsPanel}>
-            <SectionHeader title="Document pipeline" action="Open document queue" onAction={() => router.navigate({ pathname: '/admin', params: { tab: 'documents' } })} />
-            {Object.keys(documentCounts).length === 0 ? (
-              <EmptyState title="No document activity" message="Authorized document requests will appear here." icon={{ ios: 'doc.text', android: 'description', web: 'description' }} />
-            ) : (
-              <View style={styles.documentPipeline}>
-                {['submitted', 'under_evaluation', 'processing', 'ready_for_pickup', 'completed'].map(status => (
-                  <View key={status} style={[styles.documentPipelineRow, { borderBottomColor: theme.border }]}>
-                    <Text style={[styles.documentPipelineLabel, { color: theme.textSecondary }]}>{status.replace(/_/g, ' ')}</Text>
-                    <Text style={[styles.documentPipelineValue, { color: theme.navy }]}>{documentCounts[status] ?? 0}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </BentoPanel>
-        </BentoGrid>
-
-        <SectionHeader title="Needs Attention" />
-        {urgent.length === 0 ? (
-          <EmptyState
-            title="All queues are current"
-            message="No submitted or action-required tickets need immediate staff action."
-            icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }}
-          />
-        ) : (
-          urgent.map(ticket => {
-            const student = ticket.student_id;
-            return (
-              <Pressable key={ticket.id} onPress={() => router.navigate('/admin')}>
-                <SurfaceCard style={styles.ticketCard} accent={ticket.status === 'action_required' ? 'warning' : 'blue'}>
-                  <View style={styles.ticketTop}>
-                    <View style={[styles.ticketIcon, { backgroundColor: theme.softBlue }]}>
-                      <AcademicIcon
-                        name={{ ios: 'doc.text', android: 'assignment', web: 'assignment' }}
-                        color={theme.primary}
-                        size={20}
-                      />
-                    </View>
-                    <View style={styles.ticketBody}>
-                      <View style={styles.ticketMeta}>
-                        <Text style={[styles.ticketRef, { color: theme.primary }]}>{shortRef(ticket.id)}</Text>
-                        <StatusBadge
-                          label={STATUS_LABEL[ticket.status] ?? ticket.status}
-                          tone={STATUS_TONE[ticket.status] ?? 'muted'}
-                        />
-                      </View>
-                      <Text style={[styles.ticketTitle, { color: theme.navy }]} numberOfLines={1}>{formatCategory(ticket.category)}</Text>
-                      {student ? (
-                        <Text style={[styles.ticketStudent, { color: theme.textSecondary }]} numberOfLines={1}>
-                          {student.display_name} - {student.email}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-                  <Text style={[styles.ticketDesc, { color: theme.textSecondary }]} numberOfLines={2}>{ticket.description}</Text>
-                  <Text style={[styles.ticketDate, { color: theme.textSecondary }]}>{formatDate(ticket.created_at)}</Text>
-                </SurfaceCard>
-              </Pressable>
-            );
-          })
+        {/* The rail already lists these on desktop; the phone dock does not. */}
+        {wide ? null : (
+          <View style={screenStyles.section}>
+            <SectionHeader title="Also in the office" />
+            <ListCard>
+              <LinkRow label="Document requests" caption="Move student document requests along." icon={{ ios: 'doc', android: 'description', web: 'description' }} onPress={() => openTab('documents')} />
+              <LinkRow label="Rooms" caption="Keep the verified room list current." icon={{ ios: 'building.2', android: 'domain', web: 'domain' }} onPress={() => openTab('rooms')} />
+              <LinkRow label="Academic calendar" caption="Official dates students and faculty see." icon={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }} onPress={() => router.navigate('/calendar' as Href)} />
+              <LinkRow label="FAQ" caption="CAS procedures and requirements." icon={{ ios: 'book', android: 'menu_book', web: 'menu_book' }} onPress={() => router.navigate('/faq' as Href)} />
+            </ListCard>
+          </View>
         )}
-
-        <SectionHeader title="Ticket status overview" action="Open operations" onAction={() => router.navigate('/admin')} />
-        <SurfaceCard style={styles.statusOverview}>
-          {['submitted', 'under_evaluation', 'action_required', 'resolved'].map(status => (
-            <View key={status} style={[styles.statusSummary, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }]}>
-              <StatusBadge label={STATUS_LABEL[status]} tone={STATUS_TONE[status] ?? 'muted'} />
-              <Text style={[styles.statusSummaryValue, { color: theme.navy }]}>{counts[status] ?? 0}</Text>
-            </View>
-          ))}
-        </SurfaceCard>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
+  );
+}
+
+function Fact({ label, value, first = false }: { label: string; value: string; first?: boolean }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={[styles.fact, !first && { borderTopWidth: 1, borderTopColor: colors.border }]}>
+      <Text style={[styles.factLabel, { color: colors.textSecondary }]}>{label}</Text>
+      <Text style={[styles.factValue, { color: colors.navy }]}>{value}</Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  scroll: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingBottom: 128,
-    gap: Spacing.three,
-  },
-  pressed: { opacity: 0.84, transform: [{ scale: 0.985 }] },
-  loader: { marginTop: Spacing.four },
-  metricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
-  operationsGrid: { gap: Spacing.three },
-  operationsPanel: { gap: Spacing.two },
-  queueStatGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  queueStat: { flex: 1, minWidth: 92, borderRadius: 14, padding: 11, gap: 3 },
-  queueStatValue: { fontSize: 21, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  queueStatLabel: { fontSize: 11, lineHeight: 15, fontWeight: '500' },
-  queueMethod: { fontSize: 11, lineHeight: 16 },
-  documentPipeline: { gap: 0 },
-  documentPipelineRow: { minHeight: 35, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  documentPipelineLabel: { fontSize: 12, textTransform: 'capitalize' },
-  documentPipelineValue: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  errorBox: { borderRadius: 14, padding: 12, backgroundColor: Academic.errorBg },
-  errorText: { fontSize: 13, fontWeight: '500' },
-  ticketCard: { gap: 10 },
-  ticketTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  ticketIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.softBlue,
-  },
-  ticketBody: { flex: 1, gap: 3 },
-  ticketMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  ticketRef: { color: Academic.primary, fontSize: 13, fontWeight: '600' },
-  ticketTitle: { color: Academic.navy, fontSize: 15, fontWeight: '600' },
-  ticketStudent: { color: Academic.textSecondary, fontSize: 12 },
-  ticketDesc: { color: Academic.textSecondary, fontSize: 13, lineHeight: 18 },
-  ticketDate: { color: Academic.textSecondary, fontSize: 12, fontWeight: '400' },
-  statusOverview: { gap: Spacing.two },
-  statusSummary: { minHeight: 46, borderRadius: 13, borderWidth: 1, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  statusSummaryValue: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  pressed: { transform: [{ scale: 0.97 }] },
+  listCard: { padding: 0 },
+  quiet: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22 },
+  clear: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  line: { gap: Spacing.four },
+  lineWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  next: { gap: Spacing.three, padding: 24, minWidth: 0 },
+  nextWide: { width: 372, flexShrink: 0 },
+  nextLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  nextCopy: { gap: 2 },
+  nextTitle: { fontFamily: Fonts.display, fontSize: 32, lineHeight: 38, fontWeight: '500', letterSpacing: -0.8, marginBottom: 4 },
+  nextMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22, fontWeight: '500' },
+  nextButton: { minHeight: 44, alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 22, alignItems: 'center', justifyContent: 'center' },
+  nextButtonText: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  behind: { flex: 1, minWidth: 0 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 12 },
+  place: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  placeText: { fontFamily: Fonts.display, fontSize: 16, lineHeight: 20, fontWeight: '600', fontVariant: ['lining-nums', 'tabular-nums'] },
+  rowCopy: { flex: 1, minWidth: 0, gap: 1 },
+  rowTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22, fontWeight: '600' },
+  rowMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  panels: { gap: Spacing.three },
+  panelsWide: { flexDirection: 'row', alignItems: 'stretch' },
+  panel: { minWidth: 0, gap: 12 },
+  // Panels share a row only side by side; a stacked panel keeps its own height, or its last lines are cut off.
+  panelWide: { flex: 1 },
+  panelTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.section, lineHeight: 25, fontWeight: '600' },
+  panelNote: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  fact: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three, paddingVertical: 8 },
+  factLabel: { flexShrink: 1, fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  factValue: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600', textAlign: 'right', fontVariant: ['tabular-nums'] },
 });

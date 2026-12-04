@@ -1,7 +1,9 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { Academic } from '@/components/ui/academic-ui';
+import { ActionButton, heading } from '@/components/ui/academic-ui';
+import { Fonts, ReadableWidth, Spacing, TypeScale } from '@/constants/theme';
+import { useAppTheme } from '@/context/theme';
 
 interface Props {
   children: ReactNode;
@@ -29,51 +31,27 @@ export default class AuthenticatedErrorBoundary extends Component<Props, { hasEr
   render() {
     if (!this.state.hasError) return this.props.children;
 
-    return (
-      <View style={styles.container}>
-        <Text style={styles.title}>CAS Assist could not display this screen</Text>
-        <Text style={styles.message}>Please retry. If the problem continues, sign out and sign in again.</Text>
-        <Pressable style={styles.primaryButton} onPress={() => this.setState({ hasError: false })}>
-          <Text style={styles.primaryButtonText}>Retry</Text>
-        </Pressable>
-        <Pressable style={styles.secondaryButton} onPress={() => void this.props.onSignOut()}>
-          <Text style={styles.secondaryButtonText}>Sign Out</Text>
-        </Pressable>
-      </View>
-    );
+    return <ErrorScreen onRetry={() => this.setState({ hasError: false })} onSignOut={() => void this.props.onSignOut()} />;
   }
 }
 
+function ErrorScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
+  const { colors } = useAppTheme();
+  return (
+    <View role="main" style={[styles.container, { backgroundColor: colors.page }]}>
+      <Text {...heading(1)} style={[styles.title, { color: colors.navy }]}>CAS Assist could not display this screen</Text>
+      <Text style={[styles.message, { color: colors.textSecondary }]}>Please retry. If the problem continues, sign out and sign in again.</Text>
+      <View style={styles.actions}>
+        <ActionButton label="Retry" onPress={onRetry} />
+        <ActionButton label="Sign out" variant="secondary" onPress={onSignOut} />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    padding: 32,
-    backgroundColor: Academic.background,
-  },
-  title: { color: Academic.navy, fontSize: 22, fontWeight: '600', textAlign: 'center' },
-  message: { color: Academic.textSecondary, fontSize: 15, lineHeight: 22, textAlign: 'center' },
-  primaryButton: {
-    width: '100%',
-    maxWidth: 320,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: Academic.primary,
-  },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  secondaryButton: {
-    width: '100%',
-    maxWidth: 320,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: Academic.border,
-  },
-  secondaryButtonText: { color: Academic.navy, fontSize: 16, fontWeight: '600' },
+  container: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.three, padding: Spacing.five },
+  title: { fontFamily: Fonts.display, fontSize: TypeScale.title, lineHeight: 32, fontWeight: '600', textAlign: 'center' },
+  message: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 24, textAlign: 'center', maxWidth: ReadableWidth },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.two, marginTop: Spacing.two },
 });

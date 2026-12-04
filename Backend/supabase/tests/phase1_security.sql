@@ -81,7 +81,7 @@ select pg_temp.assert_true(not public.has_active_cas_access(), 'pending student 
 select pg_temp.assert_true((select count(*) = 1 from public.users_account_registry where id = auth.uid()), 'pending student can read own verification profile');
 select pg_temp.assert_true((select count(*) = 0 from public.advising_ticket_pipeline), 'pending student cannot read operational tickets');
 select pg_temp.expect_denied($q$insert into public.advising_ticket_pipeline(student_id,category,description) values (auth.uid(),'test','Denied pending request')$q$, 'pending ticket submission denied');
-select pg_temp.expect_denied($q$select public.answer_tier1_question('synthetic pending question')$q$, 'pending definer AI query denied');
+select pg_temp.assert_true(to_regprocedure('public.answer_tier1_question(text)') is null, 'the duplicate SQL answering engine is removed (202611280006)');
 select pg_temp.expect_denied($q$select public.get_student_queue_estimate('f1000000-0000-4000-8000-000000000003')$q$, 'cross-student direct queue RPC denied');
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1000000-0000-4000-8000-000000000002"}',true);
@@ -90,12 +90,11 @@ select pg_temp.assert_true((select count(*) = 1 from public.advising_ticket_pipe
 select pg_temp.expect_denied($q$select public.get_queue_analytics(168,null)$q$, 'student direct staff analytics denied');
 select pg_temp.expect_denied($q$select public.transition_advising_ticket_status('f2000000-0000-4000-8000-000000000002','resolved')$q$, 'student ticket transition denied');
 select pg_temp.expect_denied($q$insert into public.schedules(faculty_id,subject_code,subject_name,section,room,day,time_start,time_end,semester,academic_year) values (auth.uid(),'TEST','Test','A','A1','monday','08:00','09:00','test','test')$q$, 'student cannot acquire faculty schedule privileges using own ID');
-select public.record_tier1_feedback('f5000000-0000-4000-8000-000000000001',true);
-select pg_temp.assert_true((select resolved_inquiry from public.ai_query_logs where id = 'f5000000-0000-4000-8000-000000000001'), 'verified student own AI feedback succeeds');
+select pg_temp.expect_denied($q$select public.record_ai_feedback(auth.uid(),'f5000000-0000-4000-8000-000000000001',true)$q$, 'AI feedback is recorded only through the backend');
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1000000-0000-4000-8000-00000000000a"}',true);
 select pg_temp.assert_true(not public.has_active_cas_access(), 'verified student without trusted membership denied');
-select pg_temp.expect_denied($q$select public.answer_tier1_question('synthetic affiliation question')$q$, 'verified nonmember definer AI denied');
+select pg_temp.assert_true(to_regprocedure('public.record_tier1_feedback(uuid,boolean)') is null, 'the duplicate SQL feedback path is removed (202611280006)');
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1000000-0000-4000-8000-000000000004"}',true);
 select pg_temp.assert_true(public.has_active_cas_access(), 'verified staff permitted');
@@ -139,7 +138,7 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1000000-
 select pg_temp.assert_true(not public.has_active_cas_access() and public.has_cas_history_access(), 'archived student history needs no current membership');
 select pg_temp.assert_true((select count(*) = 1 from public.advising_ticket_pipeline where id::text like 'f2000000-%'), 'archived student sees own historical ticket only');
 select pg_temp.expect_denied($q$insert into public.advising_ticket_pipeline(student_id,category,description) values (auth.uid(),'test','Denied archive request')$q$, 'archived student mutation denied');
-select pg_temp.expect_denied($q$select public.record_tier1_feedback('f5000000-0000-4000-8000-000000000001',false)$q$, 'archived definer feedback denied');
+select pg_temp.expect_denied($q$select public.record_ai_feedback(auth.uid(),'f5000000-0000-4000-8000-000000000001',false)$q$, 'archived students cannot record AI feedback directly');
 select pg_temp.expect_denied($q$select public.acknowledge_room_change('f4000000-0000-4000-8000-000000000001')$q$, 'archived room acknowledgment denied');
 
 reset role;
@@ -159,7 +158,7 @@ select set_config('request.jwt.claims','{"role":"service_role"}',true);
 set local role service_role;
 select public.get_student_queue_estimate('f1000000-0000-4000-8000-000000000002');
 select public.get_queue_analytics(168,null);
-select pg_temp.expect_denied($q$select public.escalate_ai_query_to_ticket('f1000000-0000-4000-8000-000000000009','f5000000-0000-4000-8000-000000000001','test','Denied archived escalation')$q$, 'service-role escalation also validates target lifecycle before any write');
-select public.escalate_ai_query_to_ticket('f1000000-0000-4000-8000-000000000002','f5000000-0000-4000-8000-000000000001','test','Permitted synthetic escalation');
+select pg_temp.expect_denied($q$select public.escalate_ai_query_to_ticket('f1000000-0000-4000-8000-000000000009','f5000000-0000-4000-8000-000000000001','academic_advising','Denied archived escalation')$q$, 'service-role escalation also validates target lifecycle before any write');
+select public.escalate_ai_query_to_ticket('f1000000-0000-4000-8000-000000000002','f5000000-0000-4000-8000-000000000001','academic_advising','Permitted synthetic escalation');
 reset role;
 rollback;

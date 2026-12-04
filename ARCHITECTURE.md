@@ -301,3 +301,7 @@ The four application roles and all existing operational route/permission checks 
 - The RPC's context is not an atomic grant for a future Auth mutation. New handlers must check the actual action/target again immediately before privileged work, validate fields/recovery destinations, translate `AdminAuthorizationError`, and record the original actor. No caching or frontend authority storage is introduced.
 
 This is locally implemented source plus an **unapplied** additive migration and prepared isolated SQL tests. Existing signup/CAS verification UI and all dashboards remain intact. Provisioning, final-approval writes, recovery, initial bootstrap execution and provider signup closure are later steps. See `docs/reviewer/STEP2_ADMIN_AUTHORITY_IMPLEMENTATION.md`, `STEP2_ADMIN_AUTHORITY_TEST_RESULTS.md`, and `STEP2_ADMIN_AUTHORITY_REMAINING_RISKS.md` for validation and bootstrap boundaries.
+
+### Prototype inquiry classification — 2026-11-24
+
+The Expo request form calls `POST /api/ai/classify` on demand. Express checks the student's current CAS membership before scoring the draft with an in-process supervised classifier. The form uses the existing ticket insert. Staff correction uses a separate end-user RPC and the ticket audit trigger. FAQ article search now implements a typed retrieval interface suitable for a future approved-document adapter. [Implementation and evaluation](Backend/docs/inquiry-classification.md)

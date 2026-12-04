@@ -1,655 +1,349 @@
-import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { RoomChangeForm } from '@/components/classes/room-change-form';
+import { DashboardNotices, fetchDashboardNotices, type DashboardNotice } from '@/components/dashboard/dashboard-notices';
 import {
-  Academic,
-  AcademicIcon,
-  AppBackdrop,
+  ActionButton,
   EmptyState,
-  IconButton,
-  MetricCard,
+  FilterChips,
+  ListCard,
+  Notice,
   RoleHeroHeader,
   SectionHeader,
+  StatStrip,
   StatusBadge,
   SurfaceCard,
+  TextField,
+  heading,
 } from '@/components/ui/academic-ui';
-import { DashboardActionCard, dashboardActionGridStyles } from '@/components/dashboard/dashboard-primitives';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { Disclosure } from '@/components/ui/disclosure';
+import { KeyboardScrollView } from '@/components/ui/keyboard';
+import { RoomMove, RoomPlate } from '@/components/ui/room-plate';
+import { Screen, screenStyles } from '@/components/ui/screen';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
-import { useTheme } from '@/hooks/use-theme';
+import { useAppTheme } from '@/context/theme';
+import { classLabel, fetchMyClasses, formatChangeWindow, formatClassTime, manilaWeekday, meetsOn, type ClassSession } from '@/lib/classes';
+import { dayGreeting } from '@/lib/dates';
+import { describeError } from '@/lib/errors';
+import { requestPushDelivery } from '@/lib/notifications';
 import { supabase } from '@/lib/supabase';
 
-const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
-
-interface Schedule {
+interface PostedChange {
   id: string;
-  day: string;
-  subject_code: string;
-  subject_name: string;
-  section: string;
-  room: string;
-  time_start: string;
-  time_end: string;
-}
-
-interface FacultyAssignment {
-  id: string;
-  subject_code: string;
-  subject_title: string;
-  section_code: string;
-  room: string | null;
-}
-
-interface Announcement {
-  id: string;
-  title: string;
-  body: string;
-  publish_at: string;
-}
-
-interface AckedRoomChange {
-  id: string;
-  original_room: string;
-  new_room: string;
   subject_code: string | null;
   section_code: string | null;
+  original_room: string;
+  new_room: string;
+  change_kind: 'temporary' | 'permanent';
   effective_at: string;
+  expires_at: string | null;
+  cancelled_at: string | null;
   ack_count: number;
 }
 
-type FacultyView = 'main' | 'room-change';
 type ScheduleView = 'today' | 'week';
 
-function formatTime(t: string) {
-  const [h, m] = t.split(':').map(Number);
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+function changeState(change: PostedChange, now = Date.now()): { label: string; tone: 'warning' | 'success' | 'muted' | 'blue'; open: boolean } {
+  if (change.cancelled_at) return { label: 'Cancelled', tone: 'muted', open: false };
+  if (change.expires_at && new Date(change.expires_at).getTime() <= now) return { label: 'Ended', tone: 'muted', open: false };
+  if (new Date(change.effective_at).getTime() > now) return { label: 'Upcoming', tone: 'blue', open: true };
+  return { label: change.change_kind === 'permanent' ? 'In effect from now on' : 'In effect', tone: 'warning', open: true };
 }
 
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+function confirmedText(count: number, open: boolean) {
+  if (count === 0) return open ? 'No student has confirmed yet.' : 'No student confirmed.';
+  return `${count} ${count === 1 ? 'student' : 'students'} confirmed they saw it.`;
 }
+
+/** Sections that did not load, so none of them claims to be empty. */
+type Failed = { notices: boolean; classes: boolean; changes: boolean };
+const NOTHING_FAILED: Failed = { notices: false, classes: false, changes: false };
 
 export default function FacultyDashboard() {
-  const router = useRouter();
   const { profile } = useAuth();
-  const theme = useTheme();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const wide = width >= Layout.wideBreakpoint;
 
-  const [view, setView] = useState<FacultyView>('main');
+  const [view, setView] = useState<'main' | 'room-change'>('main');
   const [scheduleView, setScheduleView] = useState<ScheduleView>('today');
-  const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [assignments, setAssignments] = useState<FacultyAssignment[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [myRoomChanges, setMyRoomChanges] = useState<AckedRoomChange[]>([]);
-  const [expandedAnnouncementId, setExpandedAnnouncementId] = useState<string | null>(null);
+  const [classes, setClasses] = useState<ClassSession[]>([]);
+  const [changes, setChanges] = useState<PostedChange[]>([]);
+  const [announcements, setAnnouncements] = useState<DashboardNotice[]>([]);
+  const [failed, setFailed] = useState<Failed>(NOTHING_FAILED);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  const [origRoom, setOrigRoom] = useState('');
-  const [newRoom, setNewRoom] = useState('');
-  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  const [posting, setPosting] = useState(false);
-  const [rcError, setRcError] = useState<string | null>(null);
-  const [rcSuccess, setRcSuccess] = useState(false);
-
-  const today = DAYS[new Date().getDay()];
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [formClassId, setFormClassId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelPending, setCancelPending] = useState(false);
+  const changesRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const profileId = profile?.id;
+  const canPost = Boolean(profile?.hasActiveCasAccess);
+
+  const fetchChanges = useCallback(async () => {
+    if (!profileId) return;
+    const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const { data: logs, error } = await supabase
+      .from('spatial_logs')
+      .select('id, subject_code, section_code, original_room, new_room, change_kind, effective_at, expires_at, cancelled_at')
+      .eq('faculty_id', profileId)
+      .or(`effective_at.gte.${since},expires_at.is.null`)
+      .order('effective_at', { ascending: false })
+      .limit(20);
+    if (error) throw error;
+    const rows = (logs as Omit<PostedChange, 'ack_count'>[] | null) ?? [];
+    if (!rows.length) { setChanges([]); return; }
+    const { data: acks } = await supabase.from('spatial_log_acknowledgments').select('spatial_log_id').in('spatial_log_id', rows.map(row => row.id));
+    const counts: Record<string, number> = {};
+    for (const ack of (acks ?? []) as { spatial_log_id: string }[]) counts[ack.spatial_log_id] = (counts[ack.spatial_log_id] ?? 0) + 1;
+    setChanges(rows.map(row => ({ ...row, ack_count: counts[row.id] ?? 0 })));
+  }, [profileId]);
 
   const fetchData = useCallback(async () => {
-    const userId = profileId;
-    const [schRes, assignmentRes, annRes] = await Promise.all([
-      userId
-        ? supabase
-            .from('schedules')
-            .select('id, day, subject_code, subject_name, section, room, time_start, time_end')
-            .eq('faculty_id', userId)
-            .eq('state', 'active')
-            .order('time_start', { ascending: true })
-        : Promise.resolve({ data: [] }),
-      userId
-        ? supabase
-            .from('faculty_assignments')
-            .select('id, subject_code, subject_title, section_code, room')
-            .eq('faculty_id', userId)
-            .eq('is_active', true)
-            .order('subject_code', { ascending: true })
-        : Promise.resolve({ data: [] }),
-      supabase
-        .from('announcements')
-        .select('id, title, body, publish_at')
-        .eq('state', 'published')
-        .order('publish_at', { ascending: false })
-        .limit(3),
+    const [schedule, changeResult, annRes] = await Promise.all([
+      fetchMyClasses().then(rows => ({ rows, error: null as unknown }), (error: unknown) => ({ rows: [] as ClassSession[], error })),
+      fetchChanges().then(() => null, (error: unknown) => error),
+      fetchDashboardNotices(),
     ]);
-    setSchedules(schRes.data ?? []);
-    setAssignments((assignmentRes.data as FacultyAssignment[] | null) ?? []);
-    setAnnouncements(annRes.data ?? []);
-  }, [profileId]);
+    setClasses(schedule.rows);
+    setAnnouncements((annRes.data as DashboardNotice[] | null) ?? []);
+    setFailed({ notices: Boolean(annRes.error), classes: Boolean(schedule.error), changes: Boolean(changeResult) });
+    const firstError = schedule.error ?? changeResult ?? annRes.error;
+    setLoadError(firstError ? describeError(firstError, 'Some of your dashboard could not be loaded. Try again.') : null);
+  }, [fetchChanges]);
 
-  const fetchMyRoomChanges = useCallback(async () => {
-    if (!profileId) return;
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  useEffect(() => { changesRef.current = fetchChanges; }, [fetchChanges]);
 
-    const { data: logs } = await supabase
-      .from('spatial_logs')
-      .select('id, original_room, new_room, subject_code, section_code, effective_at')
-      .eq('faculty_id', profileId)
-      .gte('effective_at', since)
-      .order('effective_at', { ascending: false })
-      .limit(5);
-
-    if (!logs || logs.length === 0) { setMyRoomChanges([]); return; }
-
-    const ids = logs.map((l: { id: string }) => l.id);
-    const { data: acks } = await supabase
-      .from('spatial_log_acknowledgments')
-      .select('spatial_log_id')
-      .in('spatial_log_id', ids);
-
-    const countMap: Record<string, number> = {};
-    for (const ack of (acks ?? [])) {
-      countMap[ack.spatial_log_id] = (countMap[ack.spatial_log_id] ?? 0) + 1;
-    }
-
-    setMyRoomChanges(logs.map((l: Omit<AckedRoomChange, 'ack_count'>) => ({ ...l, ack_count: countMap[l.id] ?? 0 })));
-  }, [profileId]);
-
-  const load = useCallback(async () => {
+  useEffect(() => {
     setLoading(true);
-    await Promise.all([fetchData(), fetchMyRoomChanges()]);
-    setLoading(false);
-  }, [fetchData, fetchMyRoomChanges]);
+    void fetchData().finally(() => setLoading(false));
+    const channel = supabase
+      .channel('faculty-acks-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'spatial_log_acknowledgments' }, payload => {
+        const spatialLogId = (payload.new as { spatial_log_id: string }).spatial_log_id;
+        setChanges(previous => previous.map(change => (change.id === spatialLogId ? { ...change, ack_count: change.ack_count + 1 } : change)));
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [fetchData]);
 
   async function onRefresh() {
     setRefreshing(true);
-    await Promise.all([fetchData(), fetchMyRoomChanges()]);
+    await fetchData();
     setRefreshing(false);
   }
 
-  useEffect(() => {
-    void load();
-
-    const channel = supabase
-      .channel('faculty-acks-live')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'spatial_log_acknowledgments' },
-        (payload) => {
-          const spatialLogId = (payload.new as { spatial_log_id: string }).spatial_log_id;
-          setMyRoomChanges(prev =>
-            prev.map(rc => rc.id === spatialLogId ? { ...rc, ack_count: rc.ack_count + 1 } : rc)
-          );
-        },
-      )
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [load]);
-
-  async function handleRoomChange() {
-    if (!profile?.hasActiveCasAccess || posting) return;
-    setRcError(null);
-    const assignment = assignments.find(item => item.id === selectedAssignmentId);
-    if (!assignment) {
-      setRcError('Select one of your active class assignments.');
-      return;
-    }
-    if (!origRoom.trim() || !newRoom.trim()) {
-      setRcError('Original room and new room are required.');
-      return;
-    }
-    setPosting(true);
-
-    const { data: insertedLog, error } = await supabase
-      .from('spatial_logs')
-      .insert({
-        faculty_id: profile!.id,
-        assignment_id: assignment.id,
-        original_room: origRoom.trim(),
-        new_room: newRoom.trim(),
-        subject_code: assignment.subject_code,
-        section_code: assignment.section_code,
-        reason: reason.trim() || null,
-      })
-      .select('id, original_room, new_room, subject_code, section_code, effective_at')
-      .single();
-    setPosting(false);
-    if (error) {
-      setRcError(error.message);
-    } else {
-      if (insertedLog) setMyRoomChanges(prev => [{ ...insertedLog, ack_count: 0 }, ...prev]);
-      setSelectedAssignmentId(null); setOrigRoom(''); setNewRoom(''); setReason('');
-      setRcSuccess(true);
-      setTimeout(() => { setRcSuccess(false); setView('main'); }, 1600);
-    }
+  function openForm(classId: string | null) {
+    if (!canPost) return;
+    setFormClassId(classId ?? (classes.length === 1 ? classes[0]!.assignment_id : null));
+    setNotice(null);
+    setView('room-change');
   }
 
+  async function cancelChange(id: string) {
+    setCancelPending(true);
+    setCancelError(null);
+    const { error } = await supabase.rpc('cancel_room_change', { p_spatial_log_id: id, p_reason: cancelReason.trim() || null });
+    setCancelPending(false);
+    if (error) { setCancelError(describeError(error, 'The room change was not cancelled. Try again.')); return; }
+    requestPushDelivery();
+    setCancelling(null);
+    setCancelReason('');
+    setNotice('Room change cancelled. Enrolled students were told the class is back in its usual room.');
+    await fetchData();
+  }
+
+  const today = manilaWeekday();
+  const todays = useMemo(() => classes.filter(session => meetsOn(session, today)), [classes, today]);
+  const visibleClasses = scheduleView === 'today' ? todays : classes;
+  const openChanges = changes.filter(change => changeState(change).open);
+  const enrolled = classes.reduce((sum, session) => sum + (session.enrolled_count ?? 0), 0);
   const firstName = profile?.display_name?.split(' ')[0] ?? 'there';
-  const todayLabel = today.charAt(0).toUpperCase() + today.slice(1);
-  const todaySchedules = useMemo(() => schedules.filter(schedule => schedule.day === today), [schedules, today]);
-  const visibleSchedules = scheduleView === 'today' ? todaySchedules : schedules;
-
-  function selectAssignment(assignment: FacultyAssignment) {
-    setSelectedAssignmentId(assignment.id);
-    setOrigRoom(assignment.room ?? '');
-    setRcError(null);
-  }
 
   if (view === 'room-change') {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-        <AppBackdrop />
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentContainerStyle={styles.scroll}>
-          <View style={styles.formHeader}>
-            <IconButton
-              icon={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-              onPress={() => setView('main')}
-              label="Back"
-              bg={theme.muted}
-              color={theme.textSecondary}
-            />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.pageTitle, { color: theme.navy }]}>Log Room Change</Text>
-              <Text style={[styles.pageSubtitle, { color: theme.textSecondary }]}>Notify students of a classroom relocation.</Text>
-            </View>
-          </View>
-
-          {rcError ? <View style={[styles.errorBox, { backgroundColor: theme.errorBg }]}><Text style={[styles.errorText, { color: theme.error }]}>{rcError}</Text></View> : null}
-          {rcSuccess ? <View style={[styles.successBox, { backgroundColor: theme.successBg }]}><Text style={[styles.successText, { color: theme.success }]}>Room change logged and students notified.</Text></View> : null}
-
-          <SectionHeader title="Class Assignment" />
-          {assignments.length === 0 ? (
-            <EmptyState
-              title="No active class assignments"
-              message="A staff administrator must assign a subject and section before you can log a room change."
-              icon={{ ios: 'book.closed', android: 'menu_book', web: 'menu_book' }}
-            />
-          ) : (
-            <View style={styles.assignmentList}>
-              {assignments.map(assignment => {
-                const selected = assignment.id === selectedAssignmentId;
-                return (
-                  <Pressable
-                    key={assignment.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    onPress={() => selectAssignment(assignment)}
-                    style={[
-                      styles.assignmentOption,
-                      {
-                        backgroundColor: selected ? theme.softBlue : theme.card,
-                        borderColor: selected ? theme.primary : theme.border,
-                      },
-                    ]}>
-                    <View style={styles.assignmentCopy}>
-                      <Text style={[styles.assignmentTitle, { color: theme.navy }]}>{assignment.subject_code} - {assignment.subject_title}</Text>
-                      <Text style={[styles.assignmentMeta, { color: theme.textSecondary }]}>Section {assignment.section_code} · {assignment.room || 'Room not set'}</Text>
-                    </View>
-                    <StatusBadge label={selected ? 'Selected' : 'Select'} tone={selected ? 'success' : 'muted'} />
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
-
-          {[
-            { label: 'Original Room *', value: origRoom, set: setOrigRoom, placeholder: 'e.g. CAS 402' },
-            { label: 'New Room *', value: newRoom, set: setNewRoom, placeholder: 'e.g. Main Lib 2' },
-          ].map(field => (
-            <View key={field.label} style={styles.fieldGroup}>
-              <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>{field.label}</Text>
-              <TextInput
-                placeholder={field.placeholder}
-                placeholderTextColor={theme.textSecondary}
-                style={[styles.input, { color: theme.navy, backgroundColor: theme.card, borderColor: theme.border }]}
-                value={field.value}
-                onChangeText={field.set}
-              />
-            </View>
-          ))}
-
-          <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>Reason (optional)</Text>
-            <TextInput
-              style={[styles.textarea, { color: theme.navy, backgroundColor: theme.card, borderColor: theme.border }]}
-              placeholder="e.g. Room maintenance"
-              placeholderTextColor={theme.textSecondary}
-              value={reason}
-              onChangeText={setReason}
-              multiline
-              numberOfLines={3}
-              textAlignVertical="top"
-            />
-          </View>
-
-          <View style={styles.formActions}>
-            <Pressable
-              style={({ pressed }) => [styles.cancelButton, { backgroundColor: theme.muted }, pressed && styles.pressed]}
-              onPress={() => { setRcError(null); setView('main'); }}
-              disabled={posting}>
-              <Text style={[styles.cancelButtonText, { color: theme.textSecondary }]}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              style={({ pressed }) => [styles.primaryButton, { backgroundColor: theme.primary }, (pressed || posting) && styles.pressed]}
-              onPress={handleRoomChange}
-              disabled={posting || assignments.length === 0 || !profile?.hasActiveCasAccess}>
-              {posting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Publish notice</Text>}
-            </Pressable>
-          </View>
-        </ScrollView>
-      </SafeAreaView>
+      <Screen>
+        <KeyboardScrollView key="room-change" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={screenStyles.scroll}>
+          <RoleHeroHeader title="Post a room change" subtitle="Students enrolled in the class are notified right away." />
+          <RoomChangeForm
+            classes={classes}
+            initialClassId={formClassId}
+            onCancel={() => setView('main')}
+            onPublished={message => {
+              setNotice(message);
+              setView('main');
+              void fetchData();
+            }}
+          />
+        </KeyboardScrollView>
+      </Screen>
     );
   }
 
+  const unknown = (known: boolean, value: number) => (loading || !known ? '–' : value);
+
+  const schedule = (
+    <View style={[screenStyles.section, wide && styles.mainColumn]}>
+      <View style={styles.scheduleHead}>
+        <View style={styles.scheduleTitle}><SectionHeader title={scheduleView === 'today' ? "Today's classes" : 'All my classes'} /></View>
+        <FilterChips label="Schedule view" value={scheduleView} onChange={setScheduleView} options={[{ value: 'today', label: 'Today' }, { value: 'week', label: 'All classes' }]} />
+      </View>
+      {loading ? (
+        <SurfaceCard style={styles.listCard}><SkeletonRows rows={2} label="Loading your classes" /></SurfaceCard>
+      ) : failed.classes ? (
+        <Text style={[styles.quiet, { color: colors.textSecondary }]}>Your classes could not be loaded.</Text>
+      ) : visibleClasses.length === 0 ? (
+        <EmptyState
+          title={classes.length === 0 ? 'No assigned classes' : 'No classes today'}
+          message={classes.length === 0 ? 'Your teaching load is assigned by the CAS office.' : 'Switch to All classes to see your full schedule.'}
+          icon={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
+        />
+      ) : (
+        <ListCard>
+          {visibleClasses.map(session => (
+            <View key={session.assignment_id} style={styles.classRow}>
+              <View style={styles.classCopy}>
+                <Text style={[styles.time, { color: colors.textSecondary }]}>
+                  {formatClassTime(session)}{scheduleView === 'week' && session.day_pattern ? `, ${session.day_pattern}` : ''}
+                </Text>
+                <Text {...heading(3)} style={[styles.rowTitle, { color: colors.navy }]}>{classLabel(session)}</Text>
+                <Text style={[styles.meta, { color: colors.textSecondary }]}>{session.subject_title}, {session.enrolled_count ?? 0} enrolled</Text>
+                {session.upcoming_change ? (
+                  <Text style={[styles.meta, { color: colors.textSecondary }]}>Upcoming: {session.upcoming_change.new_room}, {formatChangeWindow(session.upcoming_change)}</Text>
+                ) : null}
+              </View>
+              <View style={styles.classRoom}>
+                {session.current_room
+                  ? <RoomPlate room={session.current_room} tone={session.active_change ? 'moved' : 'plain'} />
+                  : <Text style={[styles.meta, { color: colors.textSecondary }]}>No room yet</Text>}
+                {session.active_change ? (
+                  <Text style={[styles.movedNote, { color: colors.textSecondary }]}>{session.scheduled_room ? `Usually ${session.scheduled_room}` : 'Moved'}</Text>
+                ) : null}
+              </View>
+              {canPost ? (
+                <ActionButton label="Change room" accessibilityLabel={`Change room, ${classLabel(session)}`} variant="secondary" size="sm" onPress={() => openForm(session.assignment_id)} />
+              ) : null}
+            </View>
+          ))}
+        </ListCard>
+      )}
+    </View>
+  );
+
+  const posted = (
+    <View style={[screenStyles.section, wide && styles.sideColumn]}>
+      <SectionHeader title="Room changes you posted" description="From the last 7 days, plus permanent changes." />
+      {loading ? (
+        <SurfaceCard style={styles.listCard}><SkeletonRows rows={2} label="Loading your room changes" /></SurfaceCard>
+      ) : changes.length === 0 ? (
+        <Text style={[styles.quiet, { color: colors.textSecondary }]}>
+          {failed.changes ? 'Your room changes could not be loaded.' : 'No recent room changes.'}
+        </Text>
+      ) : (
+        <ListCard>
+          {changes.map(change => {
+            const state = changeState(change);
+            const label = [change.subject_code, change.section_code].filter(Boolean).join(' ');
+            return (
+              <View key={change.id} style={styles.changeRow}>
+                <View style={styles.changeHead}>
+                  <Text {...heading(3)} style={[styles.rowTitle, { color: colors.navy }]}>{label}</Text>
+                  <StatusBadge label={state.label} tone={state.tone} />
+                </View>
+                {state.open
+                  ? <RoomMove from={change.original_room} to={change.new_room} upcoming={state.label === 'Upcoming'} size="md" />
+                  : <Text style={[styles.meta, { color: colors.textSecondary }]}>{change.original_room} to {change.new_room}</Text>}
+                <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                  {formatChangeWindow({ id: change.id, kind: change.change_kind, new_room: change.new_room, effective_at: change.effective_at, expires_at: change.expires_at, reason: null })}
+                </Text>
+                <Text accessibilityLiveRegion="polite" style={[styles.meta, { color: change.ack_count ? colors.success : colors.textSecondary }]}>{confirmedText(change.ack_count, state.open)}</Text>
+                {state.open && canPost ? (
+                  <View>
+                    {cancelling === change.id ? null : (
+                      <ActionButton label="Cancel this change" accessibilityLabel={`Cancel this change, ${label}`} variant="ghost" size="sm" flush onPress={() => { setCancelling(change.id); setCancelReason(''); setCancelError(null); }} />
+                    )}
+                    <Disclosure open={cancelling === change.id}>
+                      <View style={styles.cancelBox}>
+                        <TextField label="Reason for cancelling (optional, shown to students)" value={cancelReason} onChangeText={setCancelReason} maxLength={300} />
+                        {cancelError ? <Notice tone="error" message={cancelError} /> : null}
+                        <View style={styles.actions}>
+                          <ActionButton label="Keep the change" variant="secondary" size="sm" onPress={() => { setCancelling(null); setCancelError(null); }} disabled={cancelPending} />
+                          <ActionButton label="Cancel room change" variant="danger" size="sm" onPress={() => cancelChange(change.id)} loading={cancelPending} />
+                        </View>
+                      </View>
+                    </Disclosure>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </ListCard>
+      )}
+    </View>
+  );
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <AppBackdrop />
-      <ScrollView
+    <Screen>
+      <KeyboardScrollView
+        key="main"
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}
-        contentContainerStyle={styles.scroll}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={screenStyles.scroll}>
         <RoleHeroHeader
-          label="CAS Assist Faculty"
-          title={`Hello, ${firstName}`}
-          subtitle="Manage academic concerns and class updates."
+          title={`${dayGreeting()}, ${firstName}`}
+          subtitle="Your classes, the rooms they meet in today, and room changes you have posted."
+          right={canPost ? <ActionButton label="Post a room change" icon={{ ios: 'mappin', android: 'location_on', web: 'location_on' }} onPress={() => openForm(null)} /> : <StatusBadge label="Read-only account" tone="warning" />}
         />
 
-        <View style={styles.metricsRow}>
-          <MetricCard
-            label="Classes today"
-            value={todaySchedules.length}
-            icon={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
-            tone="blue"
-          />
-          <MetricCard
-            label="Room updates"
-            value={myRoomChanges.length}
-            icon={{ ios: 'location', android: 'location_on', web: 'location_on' }}
-            tone="warning"
-          />
-          <MetricCard
-            label="Active assignments"
-            value={assignments.length}
-            icon={{ ios: 'book.closed', android: 'menu_book', web: 'menu_book' }}
-            tone="success"
-          />
+        {notice ? <Notice tone="success" message={notice} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
+
+        {/* Official notices come first, so faculty see them as soon as they open the app. */}
+        <DashboardNotices notices={announcements} loading={loading} failed={failed.notices} />
+
+        {loadError ? <Notice tone="error" message={loadError} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
+
+        <StatStrip
+          items={[
+            { label: 'Classes today', value: unknown(!failed.classes, todays.length) },
+            { label: 'Room changes in effect or upcoming', value: unknown(!failed.changes, openChanges.length) },
+            { label: 'Students in your classes', value: unknown(!failed.classes, enrolled), detail: 'Actively enrolled in CAS Assist' },
+          ]}
+        />
+
+        <View style={[styles.columns, wide && styles.columnsWide]}>
+          {schedule}
+          {posted}
         </View>
-
-        <SectionHeader title="Faculty Actions" />
-        <View style={dashboardActionGridStyles.grid}>
-          {profile?.hasActiveCasAccess ? <DashboardActionCard
-            label="Log Room Change"
-            caption="Notify students using an active assignment."
-            size="wide"
-            icon={{ ios: 'location', android: 'location_on', web: 'location_on' }}
-            onPress={() => {
-              if (!profile?.hasActiveCasAccess) return;
-              if (assignments.length === 1) selectAssignment(assignments[0]);
-              setView('room-change');
-            }}
-          /> : <StatusBadge label="Read-only account" tone="warning" />}
-          <DashboardActionCard
-            label="Department Updates"
-            caption="Review published CAS announcements."
-            icon={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
-            onPress={() => router.navigate('/explore')}
-          />
-        </View>
-
-        <View style={styles.scheduleToolbar}>
-          <SectionHeader title={scheduleView === 'today' ? "Today's Classes" : 'Weekly Schedule'} action={scheduleView === 'today' ? todayLabel : `${schedules.length} meetings`} onAction={() => {}} />
-          <View style={styles.scheduleFilters}>
-            {(['today', 'week'] as const).map(option => {
-              const active = scheduleView === option;
-              return (
-                <Pressable key={option} onPress={() => setScheduleView(option)} style={[styles.scheduleFilter, { backgroundColor: active ? theme.primary : theme.muted }]}>
-                  <Text style={[styles.scheduleFilterText, { color: active ? '#FFFFFF' : theme.textSecondary }]}>{option === 'today' ? 'Today' : 'Full week'}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-        {loading ? (
-          <ActivityIndicator color={Academic.primary} style={styles.loader} />
-        ) : visibleSchedules.length === 0 ? (
-          <EmptyState
-            title={scheduleView === 'today' ? 'No classes scheduled today' : 'No weekly schedule published'}
-            message={scheduleView === 'today' ? 'There are no active class schedules assigned for today.' : 'There are no active class schedules assigned to your account.'}
-            icon={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
-          />
-        ) : (
-          visibleSchedules.map(schedule => (
-            <SurfaceCard key={schedule.id} accent="blue" style={styles.scheduleCard}>
-              <View style={styles.scheduleTop}>
-                <View style={styles.scheduleIcon}>
-                  <AcademicIcon
-                    name={{ ios: 'book.closed', android: 'menu_book', web: 'menu_book' }}
-                    color={theme.primary}
-                    size={21}
-                  />
-                </View>
-                <View style={styles.scheduleInfo}>
-                  <Text style={[styles.scheduleTitle, { color: theme.navy }]} numberOfLines={1}>
-                    {schedule.subject_code} - {schedule.subject_name}
-                  </Text>
-                  <Text style={[styles.scheduleMeta, { color: theme.textSecondary }]}>
-                    {scheduleView === 'week' ? `${schedule.day.charAt(0).toUpperCase()}${schedule.day.slice(1)} · ` : ''}Section {schedule.section} - {schedule.room}
-                  </Text>
-                </View>
-              </View>
-              <Text style={[styles.scheduleTime, { color: theme.primary }]}>
-                {formatTime(schedule.time_start)} - {formatTime(schedule.time_end)}
-              </Text>
-            </SurfaceCard>
-          ))
-        )}
-
-        <SectionHeader title="Assigned Classes" action="Log a room change" onAction={() => setView('room-change')} />
-        {assignments.length === 0 ? (
-          <EmptyState
-            title="No active assignments"
-            message="Your teaching load is assigned by a CAS administrator."
-            icon={{ ios: 'book.closed', android: 'menu_book', web: 'menu_book' }}
-          />
-        ) : (
-          assignments.map(assignment => (
-            <SurfaceCard key={assignment.id} style={styles.assignmentCard} accent="success">
-              <View style={styles.assignmentCardIcon}>
-                <AcademicIcon
-                  name={{ ios: 'book.closed', android: 'menu_book', web: 'menu_book' }}
-                  color={theme.success}
-                  size={19}
-                  animated={false}
-                />
-              </View>
-              <View style={styles.assignmentCardCopy}>
-                <Text style={[styles.assignmentCardTitle, { color: theme.navy }]} numberOfLines={1}>
-                  {assignment.subject_code} - {assignment.subject_title}
-                </Text>
-                <Text style={[styles.assignmentCardMeta, { color: theme.textSecondary }]}>
-                  Section {assignment.section_code} - {assignment.room || 'Room not set'}
-                </Text>
-              </View>
-            </SurfaceCard>
-          ))
-        )}
-
-        <SectionHeader title="My Room Changes" />
-        {myRoomChanges.length === 0 ? (
-          <EmptyState
-            title="No active room changes"
-            message="Room changes you post in the last 24 hours will show acknowledgment counts here."
-            icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }}
-          />
-        ) : (
-          myRoomChanges.map(change => (
-            <SurfaceCard key={change.id} style={styles.roomCard} accent="warning">
-              <View style={styles.roomCardTop}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.roomTitle, { color: theme.navy }]} numberOfLines={1}>
-                    {`${change.original_room} -> ${change.new_room}`}
-                  </Text>
-                  <Text style={[styles.roomSub, { color: theme.textSecondary }]}>
-                    {[change.subject_code, change.section_code].filter(Boolean).join(' - ') || 'Room relocation'}
-                  </Text>
-                </View>
-                <StatusBadge label={`${change.ack_count} acknowledged`} tone={change.ack_count > 0 ? 'success' : 'muted'} />
-              </View>
-              <Text style={[styles.roomTime, { color: theme.textSecondary }]}>{formatDate(change.effective_at)}</Text>
-            </SurfaceCard>
-          ))
-        )}
-
-        <SectionHeader title="Recent Announcements" action="See all" onAction={() => router.navigate('/explore')} />
-        {announcements.length === 0 ? (
-          <EmptyState
-            title="No announcements"
-            message="Active CAS announcements will appear here."
-            icon={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }}
-          />
-        ) : (
-          announcements.map(item => {
-            const expanded = expandedAnnouncementId === item.id;
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityState={{ expanded }}
-                onPress={() => setExpandedAnnouncementId(current => current === item.id ? null : item.id)}>
-                <SurfaceCard style={styles.announcementCard}>
-                  <Text style={[styles.announcementTitle, { color: theme.navy }]} numberOfLines={expanded ? undefined : 1}>{item.title}</Text>
-                  <Text style={[styles.announcementBody, { color: theme.textSecondary }]} numberOfLines={expanded ? undefined : 2}>{item.body}</Text>
-                  <View style={styles.announcementFooter}>
-                    <Text style={[styles.announcementDate, { color: theme.textSecondary }]}>{formatDate(item.publish_at)}</Text>
-                    <Text style={[styles.expandText, { color: theme.primary }]}>{expanded ? 'Show less' : 'Read full announcement'}</Text>
-                  </View>
-                </SurfaceCard>
-              </Pressable>
-            );
-          })
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  scroll: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingBottom: 128,
-    gap: Spacing.three,
-  },
-  pressed: { opacity: 0.84, transform: [{ scale: 0.985 }] },
-  metricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
-  assignmentList: { gap: Spacing.two },
-  assignmentOption: {
-    minHeight: 68,
-    borderRadius: 16,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    backgroundColor: Academic.card,
-    borderWidth: 1,
-    borderColor: Academic.border,
-  },
-  assignmentOptionSelected: { borderColor: Academic.primary, backgroundColor: Academic.softBlue },
-  assignmentCopy: { flex: 1, gap: 3 },
-  assignmentTitle: { color: Academic.navy, fontSize: 14, fontWeight: '600' },
-  assignmentMeta: { color: Academic.textSecondary, fontSize: 12 },
-  assignmentCard: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  assignmentCardIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: Academic.successBg },
-  assignmentCardCopy: { flex: 1, gap: 3 },
-  assignmentCardTitle: { color: Academic.navy, fontSize: 14, fontWeight: '600' },
-  assignmentCardMeta: { color: Academic.textSecondary, fontSize: 12 },
-  loader: { marginTop: Spacing.four },
-  scheduleToolbar: { gap: Spacing.two },
-  scheduleFilters: { flexDirection: 'row', gap: Spacing.two },
-  scheduleFilter: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999 },
-  scheduleFilterText: { fontSize: 12, fontWeight: '500' },
-  scheduleCard: { gap: 10 },
-  scheduleTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  scheduleIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.softBlue,
-  },
-  scheduleInfo: { flex: 1, gap: 2 },
-  scheduleTitle: { color: Academic.navy, fontSize: 15, fontWeight: '600' },
-  scheduleMeta: { color: Academic.textSecondary, fontSize: 13 },
-  scheduleTime: { color: Academic.primary, fontSize: 13, fontWeight: '500' },
-  roomCard: { gap: 8 },
-  roomCardTop: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  roomTitle: { color: Academic.navy, fontSize: 15, fontWeight: '600' },
-  roomSub: { color: Academic.textSecondary, fontSize: 13 },
-  roomTime: { color: Academic.textSecondary, fontSize: 12 },
-  announcementCard: { gap: 5 },
-  announcementTitle: { color: Academic.navy, fontSize: 15, fontWeight: '600' },
-  announcementBody: { color: Academic.textSecondary, fontSize: 13, lineHeight: 18 },
-  announcementFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  announcementDate: { color: Academic.textSecondary, fontSize: 12, fontWeight: '400' },
-  expandText: { color: Academic.primary, fontSize: 12, fontWeight: '500' },
-  formHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: Spacing.four },
-  pageTitle: { color: Academic.navy, fontSize: 26, fontWeight: '600', letterSpacing: -0.45 },
-  pageSubtitle: { color: Academic.textSecondary, fontSize: 13, marginTop: 3 },
-  fieldGroup: { gap: 7 },
-  fieldLabel: { color: Academic.textSecondary, fontSize: 13, fontWeight: '500' },
-  input: {
-    height: 50,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    color: Academic.navy,
-    backgroundColor: Academic.card,
-    borderWidth: 1,
-    borderColor: Academic.border,
-    fontSize: 15,
-  },
-  textarea: {
-    minHeight: 100,
-    borderRadius: 14,
-    padding: 14,
-    color: Academic.navy,
-    backgroundColor: Academic.card,
-    borderWidth: 1,
-    borderColor: Academic.border,
-    fontSize: 15,
-  },
-  primaryButton: {
-    flex: 2,
-    height: 52,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.primary,
-  },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  formActions: { flexDirection: 'row', gap: Spacing.two },
-  cancelButton: { flex: 1, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  cancelButtonText: { fontSize: 15, fontWeight: '500' },
-  errorBox: { borderRadius: 14, padding: 12, backgroundColor: Academic.errorBg },
-  errorText: { color: Academic.error, fontSize: 13, fontWeight: '500' },
-  successBox: { borderRadius: 14, padding: 12, backgroundColor: Academic.successBg },
-  successText: { color: Academic.success, fontSize: 13, fontWeight: '500' },
+  columns: { gap: Spacing.four },
+  columnsWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  mainColumn: { flex: 1.35, minWidth: 0 },
+  sideColumn: { flex: 1, minWidth: 0 },
+  listCard: { padding: 0 },
+  quiet: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22 },
+  scheduleHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: Spacing.three, rowGap: Spacing.two },
+  scheduleTitle: { flexGrow: 1 },
+  classRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: Spacing.three, rowGap: 10, paddingHorizontal: 20, paddingVertical: 14 },
+  classCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0, gap: 1 },
+  classRoom: { alignItems: 'flex-end', gap: 3 },
+  time: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  rowTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 22, fontWeight: '600' },
+  meta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  movedNote: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 17, fontWeight: '500' },
+  changeRow: { paddingHorizontal: 20, paddingVertical: 14, gap: 6 },
+  changeHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
+  cancelBox: { gap: 12, paddingTop: Spacing.two },
+  actions: { flexDirection: 'row', gap: Spacing.two, flexWrap: 'wrap' },
 });

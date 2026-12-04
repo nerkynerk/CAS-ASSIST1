@@ -1,293 +1,186 @@
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Animated, {
-  Easing,
-  FadeInDown,
-  FadeInUp,
-  interpolate,
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View, type PressableStateCallbackType } from 'react-native';
 
-import {
-  AcademicIcon,
-  AppBackdrop,
-  StatusBadge,
-  SurfaceCard,
-  type AcademicIconName,
-} from '@/components/ui/academic-ui';
-import { Fonts, Layout, Radius, Shadows, Spacing, TypeScale } from '@/constants/theme';
+import { AcademicIcon, INTERACTIVE_TRANSITION, Notice, SurfaceCard, heading, material, type AcademicIconName } from '@/components/ui/academic-ui';
+import { Fonts, Layout, Radius, Spacing, TypeScale } from '@/constants/theme';
 import { useAppTheme } from '@/context/theme';
-import type { LoginCategory } from '@/context/auth';
+import { useAuth, type LoginCategory } from '@/context/auth';
+import { STATUS_LABEL, TICKET_STATUSES, type TicketStatus } from '@/lib/tickets';
+
+import { TrustNote } from './auth-frame';
 
 interface Props {
   onSelectCategory: (category: LoginCategory) => void;
 }
 
-const HERO_ENTERING = FadeInDown.duration(480)
-  .easing(Easing.out(Easing.cubic))
-  .reduceMotion(ReduceMotion.System);
-
 const ROLE_OPTIONS = [
   {
     category: 'student' as const,
-    eyebrow: 'Student services',
-    title: 'I am a CAS Student',
-    description: 'Access academic assistance, department updates, requests, and classroom announcements.',
+    title: 'I am a CAS student',
+    description: 'Request advising, track your requests, see room changes for your classes and read official notices.',
+    cta: 'Continue as student',
     icon: { ios: 'graduationcap.fill', android: 'school', web: 'school' } as AcademicIconName,
-    accent: 'blue' as const,
+    primary: true,
   },
   {
     category: 'institutional' as const,
-    eyebrow: 'Institutional services',
-    title: 'I am a CAS Staff / Faculty / Admin',
-    description: 'Access authorized faculty, staff, and department management services.',
+    title: 'I work at CAS',
+    description: 'Faculty, office staff and administrators. Process requests, publish notices and manage your classes.',
+    cta: 'Continue as staff',
     icon: { ios: 'person.3.fill', android: 'groups', web: 'groups' } as AcademicIconName,
-    accent: 'success' as const,
+    primary: false,
   },
 ];
 
-const SERVICE_CAPABILITIES = [
-  { label: 'Assistance Requests', icon: { ios: 'doc.text', android: 'assignment', web: 'assignment' } as AcademicIconName },
-  { label: 'Live Queue Numbers', icon: { ios: 'list.number', android: 'format_list_bulleted', web: 'format_list_bulleted' } as AcademicIconName },
-  { label: 'Document Processing', icon: { ios: 'doc.text', android: 'description', web: 'description' } as AcademicIconName },
-  { label: 'Appointments', icon: { ios: 'calendar', android: 'calendar_today', web: 'calendar_today' } as AcademicIconName },
-  { label: 'Classroom Changes', icon: { ios: 'location', android: 'location_on', web: 'location_on' } as AcademicIconName },
-  { label: 'AI Helpdesk', icon: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' } as AcademicIconName },
-];
+/** The four research-defined stages, in the student's words. */
+const STEP_TEXT: Record<TicketStatus, string> = {
+  submitted: 'You send your concern from your phone.',
+  under_evaluation: 'A CAS staff member reviews it.',
+  action_required: 'Staff ask you for anything missing.',
+  resolved: 'An authorized staff member completes it.',
+};
 
-function RoleOptionCard({
-  category,
-  eyebrow,
-  title,
-  description,
-  icon,
-  accent,
-  index,
-  onPress,
-}: (typeof ROLE_OPTIONS)[number] & { index: number; onPress: () => void }) {
+/** Role choice. The card is the single bordered surface; the pill inside is its visible action. */
+function RoleOptionCard({ title, description, cta, icon, primary, onPress }: (typeof ROLE_OPTIONS)[number] & { onPress: () => void }) {
   const { colors } = useAppTheme();
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const hoverProgress = useSharedValue(0);
-  const pressProgress = useSharedValue(0);
-  const isStudent = category === 'student';
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: interpolate(hoverProgress.value, [0, 1], [0, -4]) },
-      { scale: interpolate(pressProgress.value, [0, 1], [1, 0.985]) },
-    ],
-    shadowOpacity: interpolate(hoverProgress.value, [0, 1], [0.08, 0.17]),
-    elevation: interpolate(hoverProgress.value, [0, 1], [3, 7]),
-  }));
-
-  function setHoverState(next: boolean) {
-    setHovered(next);
-    // Reanimated shared values are intentionally mutable animation state.
-    // eslint-disable-next-line react-hooks/immutability
-    hoverProgress.value = withTiming(next ? 1 : 0, {
-      duration: 180,
-      easing: Easing.out(Easing.cubic),
-      reduceMotion: ReduceMotion.System,
-    });
-  }
-
   return (
-    <Animated.View
-      entering={FadeInUp.delay(index * 90 + 120).duration(420).easing(Easing.out(Easing.cubic)).reduceMotion(ReduceMotion.System)}
-      style={[styles.roleCardShell, animatedStyle]}>
-      <Pressable
-        onPress={onPress}
-        onHoverIn={() => setHoverState(true)}
-        onHoverOut={() => setHoverState(false)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onPressIn={() => {
-          // Reanimated shared values are intentionally mutable animation state.
-          // eslint-disable-next-line react-hooks/immutability
-          pressProgress.value = withTiming(1, { duration: 90, reduceMotion: ReduceMotion.System });
-        }}
-        onPressOut={() => {
-          // Reanimated shared values are intentionally mutable animation state.
-          // eslint-disable-next-line react-hooks/immutability
-          pressProgress.value = withTiming(0, { duration: 140, reduceMotion: ReduceMotion.System });
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={title}
-        accessibilityHint="Opens the sign-in form for this account category."
-        style={({ pressed }) => [
-          styles.rolePressable,
-          focused && { outlineStyle: 'solid', outlineWidth: 2, outlineColor: colors.primary, outlineOffset: 2 },
-          pressed && styles.pressed,
-        ]}>
-        <SurfaceCard
-          accent={accent}
-          style={[
-            styles.roleCard,
-            {
-              borderColor: hovered || focused ? colors.primary : colors.border,
-              backgroundColor: colors.card,
-            },
-          ]}>
-          <View style={[styles.roleIcon, { backgroundColor: isStudent ? colors.softBlue : colors.successBg }]}>
-            <AcademicIcon name={icon} size={30} color={isStudent ? colors.primary : colors.success} />
-          </View>
-          <View style={styles.roleCopy}>
-            <Text style={[styles.roleEyebrow, { color: isStudent ? colors.primary : colors.success }]}>{eyebrow}</Text>
-            <Text style={[styles.roleTitle, { color: colors.navy }]}>{title}</Text>
-            <Text style={[styles.roleDescription, { color: colors.textSecondary }]}>{description}</Text>
-          </View>
-          <View style={styles.roleFooter}>
-            <Text style={[styles.roleCta, { color: hovered || focused ? colors.primary : colors.textSecondary }]}>
-              {isStudent ? 'Continue as student' : 'Continue as staff'}
-            </Text>
-            <View style={[styles.roleAction, { backgroundColor: hovered || focused ? colors.primary : colors.backgroundSelected }]}>
-              <AcademicIcon name={{ ios: 'arrow.up.right', android: 'chevron_right', web: 'chevron_right' }} size={20} color={hovered || focused ? '#FFFFFF' : colors.primary} animated={false} />
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={(state: PressableStateCallbackType & { hovered?: boolean }) => [
+        styles.roleCard,
+        material(colors, 'pane'),
+        INTERACTIVE_TRANSITION,
+        state.hovered && { borderColor: colors.borderStrong },
+        state.pressed && styles.pressed,
+      ]}>
+      {(state: PressableStateCallbackType & { hovered?: boolean }) => {
+        const fill = primary
+          ? { backgroundColor: state.hovered ? colors.primaryPressed : colors.primary, borderColor: colors.primary }
+          : { backgroundColor: state.hovered ? colors.surfaceMuted : colors.surface, borderColor: colors.borderStrong };
+        const label = primary ? colors.onPrimary : colors.navy;
+        return (
+          <>
+            <View style={styles.roleHead}>
+              <AcademicIcon name={icon} size={24} color={colors.accent} />
+              <Text style={[styles.roleTitle, { color: colors.navy }]}>{title}</Text>
             </View>
-          </View>
-        </SurfaceCard>
-      </Pressable>
-    </Animated.View>
+            <Text style={[styles.roleDescription, { color: colors.textSecondary }]}>{description}</Text>
+            <View style={[styles.roleCta, INTERACTIVE_TRANSITION, fill]}>
+              <Text style={[styles.roleCtaText, { color: label }]}>{cta}</Text>
+              <View style={[INTERACTIVE_TRANSITION, state.hovered && styles.ctaArrowHovered]}>
+                <AcademicIcon name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }} size={17} color={label} />
+              </View>
+            </View>
+          </>
+        );
+      }}
+    </Pressable>
+  );
+}
+
+/** The four request stages as a numbered sequence (phones; the desktop panel carries the brand instead). */
+function RequestSteps() {
+  const { colors } = useAppTheme();
+  return (
+    <SurfaceCard style={styles.stepsCard}>
+      <Text {...heading(2)} style={[styles.stepsTitle, { color: colors.navy }]}>How every advising request moves</Text>
+      <View role="list">
+        {TICKET_STATUSES.map((status, index) => {
+          const last = index === TICKET_STATUSES.length - 1;
+          return (
+            <View key={status} role="listitem" style={styles.step}>
+              <View style={styles.stepMarker}>
+                <View style={[styles.stepDot, { borderColor: colors.accent, backgroundColor: last ? colors.accent : 'transparent' }]}>
+                  <Text style={[styles.stepNumber, { color: last ? colors.card : colors.accent }]}>{index + 1}</Text>
+                </View>
+                {!last ? <View style={[styles.stepLine, { backgroundColor: colors.border }]} /> : null}
+              </View>
+              <View style={[styles.stepCopy, !last && styles.stepCopySpaced]}>
+                <Text style={[styles.stepLabel, { color: colors.navy }]}>{STATUS_LABEL[status]}</Text>
+                <Text style={[styles.stepText, { color: colors.textSecondary }]}>{STEP_TEXT[status]}</Text>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+      <Text style={[styles.stepText, { color: colors.textSecondary }]}>Decisions are made by authorized CAS staff, never by AI.</Text>
+    </SurfaceCard>
   );
 }
 
 export default function AuthLandingScreen({ onSelectCategory }: Props) {
   const { colors } = useAppTheme();
+  const { profileError } = useAuth();
   const { width } = useWindowDimensions();
-  const wide = width >= Layout.compactBreakpoint;
+  const wide = width >= Layout.wideBreakpoint;
+  const medium = width >= Layout.compactBreakpoint;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <AppBackdrop />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        enabled={Platform.OS === 'ios'}>
-        <ScrollView
-          contentContainerStyle={[styles.scroll, wide && styles.scrollWide]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          <Animated.View entering={HERO_ENTERING} style={[styles.content, wide && styles.contentWide]}>
-            <View style={styles.heroHeader}>
-              <View style={styles.brandRow}>
-              <View style={[styles.brandMark, { backgroundColor: colors.primary }]}>
-                <AcademicIcon
-                  name={{ ios: 'building.columns.fill', android: 'account_balance', web: 'account_balance' }}
-                  color="#FFFFFF"
-                  size={22}
-                />
-              </View>
+    <View style={[styles.content, wide && styles.contentWide]}>
+      <View style={styles.heroCopy}>
+        <Text {...heading(1)} style={[styles.headline, medium && styles.headlineWide, { color: colors.navy }]}>
+          {medium ? 'Skip the line at\nthe CAS office.' : 'Skip the line at the CAS office.'}
+        </Text>
+        <Text style={[styles.lead, medium && styles.leadWide, { color: colors.textSecondary }]}>
+          Submit advising concerns from your phone, see where each one stands, get room changes for your own classes and read
+          official CAS notices in one place.
+        </Text>
+      </View>
 
-              </View>
+      {profileError ? <Notice tone="warning" message={profileError} /> : null}
 
-              <View style={styles.heroCopy}>
-              <StatusBadge label="NEU Academic Services Portal" tone="blue" />
-              <Text style={[styles.welcomeTitle, { color: colors.navy }, wide && styles.welcomeTitleWide]}>
-                CAS-Assist
-              </Text>
-              <Text style={[styles.welcomeBody, { color: colors.textSecondary }]}>
-                The College of Arts and Sciences assistance, operations, and academic services platform.  One desk for requests, queue numbers, documents, appointments, classroom-change notices, and an AI helpdesk grounded in approved CAS knowledge.
-              </Text>
-              </View>
-            </View>
+      <View style={styles.choice}>
+        <Text {...heading(2)} style={[styles.choiceLabel, { color: colors.text }]}>Choose how you sign in</Text>
+        <View style={[styles.roleGrid, medium && styles.roleGridWide]}>
+          {ROLE_OPTIONS.map(option => (
+            <RoleOptionCard key={option.category} {...option} onPress={() => onSelectCategory(option.category)} />
+          ))}
+        </View>
+      </View>
 
-            <View style={[styles.roleGrid, wide && styles.roleGridWide]}>
-              {ROLE_OPTIONS.map((option, index) => (
-                <RoleOptionCard
-                  key={option.category}
-                  {...option}
-                  index={index}
-                  onPress={() => onSelectCategory(option.category)}
-                />
-              ))}
-            </View>
-
-            <SurfaceCard style={styles.capabilitiesCard}>
-              <View style={styles.capabilitiesHeader}>
-                <View style={styles.capabilitiesCopy}>
-                  <Text style={[styles.capabilitiesEyebrow, { color: colors.textSecondary }]}>Inside the platform</Text>
-                  <Text style={[styles.capabilitiesTitle, { color: colors.navy }]}>One academic service workspace</Text>
-                </View>
-                <StatusBadge label="Role-based access" tone="muted" />
-              </View>
-              <View style={styles.capabilityGrid}>
-                {SERVICE_CAPABILITIES.map(capability => (
-                  <View key={capability.label} style={[styles.capabilityItem, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
-                    <AcademicIcon name={capability.icon} size={16} color={colors.primary} animated={false} />
-                    <Text style={[styles.capabilityLabel, { color: colors.textSecondary }]}>{capability.label}</Text>
-                  </View>
-                ))}
-              </View>
-            </SurfaceCard>
-
-            <View style={[styles.trustNote, { borderTopColor: colors.border }]}>
-              <AcademicIcon name={{ ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' }} size={17} color={colors.primary} />
-              <Text style={[styles.trustText, { color: colors.textSecondary }]}>Your account role is verified securely after sign-in.</Text>
-            </View>
-            <Text style={[styles.footerNote, { color: colors.textTertiary }]}>CAS Assist · College of Arts and Sciences · New Era University</Text>
-          </Animated.View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      {!wide ? (
+        <>
+          <RequestSteps />
+          <View style={[styles.mobileTrust, { borderTopColor: colors.borderStrong }]}>
+            <TrustNote onDark={false} />
+          </View>
+        </>
+      ) : null}
+    </View>
   );
 }
 
+// Scale: headline 34/56 (brand name 44 on the ink panel) > card titles 20 > lead 16/18 > body 15 > notes 13-14.
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  flex: { flex: 1 },
-  scroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-  },
-  scrollWide: { paddingVertical: Spacing.five },
-  content: { width: '100%', maxWidth: 560, gap: Spacing.four },
-  contentWide: { maxWidth: 1080 },
-  heroHeader: { width: '100%', maxWidth: 820, alignSelf: 'center', alignItems: 'center', gap: Spacing.three },
-  brandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.two },
-  brandMark: {
-    width: 48,
-    height: 48,
-    borderRadius: Radius.control,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Shadows.card,
-  },
-  brandName: { fontFamily: Fonts.sans, fontSize: 19, lineHeight: 24, fontWeight: '600', letterSpacing: -0.3 },
-  brandMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 17, fontWeight: '600' },
-  heroCopy: { width: '100%', maxWidth: 680, alignItems: 'center', gap: Spacing.two },
-  welcomeTitle: { fontFamily: Fonts.sans, fontSize: 36, lineHeight: 42, fontWeight: '600', letterSpacing: -0.8, textAlign: 'center' },
-  welcomeTitleWide: { fontSize: 48, lineHeight: 54, maxWidth: 760 },
-  welcomeBody: { fontFamily: Fonts.sans, fontSize: 16, lineHeight: 24, maxWidth: 620, textAlign: 'center' },
+  content: { gap: Spacing.four },
+  contentWide: { gap: 40 },
+  heroCopy: { gap: Spacing.three },
+  headline: { fontFamily: Fonts.display, fontSize: TypeScale.display, lineHeight: 40, fontWeight: '600', letterSpacing: -1 },
+  headlineWide: { fontSize: 56, lineHeight: 60, letterSpacing: -1.8 },
+  lead: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 25, maxWidth: 560 },
+  leadWide: { fontSize: TypeScale.section, lineHeight: 28 },
+  choice: { gap: Spacing.three },
+  choiceLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 22, fontWeight: '600' },
   roleGrid: { gap: Spacing.three },
-  roleGridWide: { flexDirection: 'row', alignItems: 'stretch', gap: Spacing.three },
-  roleCardShell: { flex: 1, minWidth: 0, ...Shadows.card },
-  rolePressable: { flex: 1, borderRadius: Radius.card },
-  roleCard: { minHeight: 220, flex: 1, justifyContent: 'space-between', gap: Spacing.three, padding: Spacing.four },
-  roleIcon: { width: 58, height: 58, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  roleCopy: { flex: 1, gap: Spacing.one },
-  roleEyebrow: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 17, fontWeight: '600', letterSpacing: 0.5, textTransform: 'uppercase' },
-  roleTitle: { fontFamily: Fonts.sans, fontSize: 21, lineHeight: 27, fontWeight: '600', letterSpacing: -0.35 },
-  roleDescription: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 22 },
-  roleFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  roleCta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, fontWeight: '600' },
-  roleAction: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  capabilitiesCard: { gap: Spacing.three, padding: Spacing.three },
-  capabilitiesHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two, flexWrap: 'wrap' },
-  capabilitiesCopy: { gap: 2, flex: 1, minWidth: 180 },
-  capabilitiesEyebrow: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, fontWeight: '600', letterSpacing: 1.3, textTransform: 'uppercase' },
-  capabilitiesTitle: { fontFamily: Fonts.sans, fontSize: 20, lineHeight: 26, fontWeight: '600' },
-  capabilityGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  capabilityItem: { flexGrow: 1, flexBasis: 210, minWidth: 0, minHeight: 40, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  capabilityLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, fontWeight: '500' },
-  pressed: { opacity: 0.9 },
-  trustNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.two, paddingTop: Spacing.three, borderTopWidth: 1 },
-  trustText: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 17, textAlign: 'center' },
-  footerNote: { fontFamily: Fonts.sans, fontSize: 11, lineHeight: 16, textAlign: 'center' },
+  roleGridWide: { flexDirection: 'row', alignItems: 'stretch' },
+  roleCard: { flex: 1, minWidth: 0, borderRadius: Radius.card, borderCurve: 'continuous', borderWidth: 1, padding: Spacing.four, gap: Spacing.three },
+  roleHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  roleTitle: { flex: 1, minWidth: 0, fontFamily: Fonts.display, fontSize: TypeScale.lead, lineHeight: 26, fontWeight: '600', letterSpacing: -0.3 },
+  roleDescription: { flexGrow: 1, fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 23 },
+  roleCta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, borderRadius: Radius.pill, borderWidth: 1, paddingHorizontal: 20 },
+  roleCtaText: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 22, fontWeight: '600' },
+  ctaArrowHovered: { transform: [{ translateX: 3 }] },
+  pressed: { transform: [{ scale: 0.985 }] },
+  stepsCard: { gap: Spacing.three, padding: Spacing.four },
+  stepsTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 22, fontWeight: '600' },
+  step: { flexDirection: 'row', gap: 14 },
+  stepMarker: { alignItems: 'center', width: 26 },
+  stepDot: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  stepNumber: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  stepLine: { width: 1.5, flex: 1, marginVertical: 4 },
+  stepCopy: { flex: 1, minWidth: 0, gap: 2, paddingTop: 3 },
+  stepCopySpaced: { paddingBottom: 18 },
+  stepLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  stepText: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  mobileTrust: { paddingTop: Spacing.three, borderTopWidth: 1 },
 });

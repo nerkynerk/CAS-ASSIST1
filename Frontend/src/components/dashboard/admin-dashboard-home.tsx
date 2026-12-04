@@ -1,30 +1,26 @@
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
+import { ServiceQualityCard } from '@/components/dashboard/service-quality';
 import {
-  Academic,
-  AppBackdrop,
-  EmptyState,
-  MetricCard,
+  ActionButton,
+  Avatar,
+  ListCard,
+  Notice,
   RoleHeroHeader,
   SectionHeader,
-  StatusBadge,
+  StatStrip,
   SurfaceCard,
+  type AcademicIconName,
 } from '@/components/ui/academic-ui';
-import { DashboardActionCard, dashboardActionGridStyles } from '@/components/dashboard/dashboard-primitives';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useAuth } from '@/context/auth';
-import { useTheme } from '@/hooks/use-theme';
+import { LinkRow } from '@/components/ui/link-row';
+import { Screen, screenStyles } from '@/components/ui/screen';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
+import { useAppTheme } from '@/context/theme';
 import { supabase } from '@/lib/supabase';
+import { STATUS_LABEL } from '@/lib/tickets';
 
 interface RecentUser {
   id: string;
@@ -34,12 +30,26 @@ interface RecentUser {
   created_at: string;
 }
 
-const ROLE_TONE: Record<string, 'blue' | 'warning' | 'success' | 'error'> = {
-  student: 'blue',
-  faculty: 'warning',
-  staff: 'success',
-  super_admin: 'error',
+const ROLE_NAME: Record<string, string> = {
+  student: 'Student',
+  faculty: 'Faculty',
+  staff: 'CAS staff',
+  super_admin: 'Administrator',
 };
+
+const glyph = (web: string, ios: string): AcademicIconName => ({ ios, android: web, web } as AcademicIconName);
+
+/** Everything the desktop rail lists that the phone dock does not. */
+const MORE_TOOLS: { label: string; caption: string; icon: AcademicIconName; href: Href }[] = [
+  { label: 'Announcements', caption: 'Publish and schedule official notices.', icon: glyph('campaign', 'megaphone'), href: '/admin?tab=announce' as Href },
+  { label: 'Document requests', caption: 'Move student document requests along.', icon: glyph('description', 'doc.text'), href: '/admin?tab=documents' as Href },
+  { label: 'Student Registry', caption: 'Rosters, eligibility and approvals.', icon: glyph('badge', 'person.text.rectangle'), href: '/admin?tab=registry' as Href },
+  { label: 'AI knowledge base', caption: 'What the assistant may answer from.', icon: glyph('library_books', 'books.vertical'), href: '/admin?tab=knowledge' as Href },
+  { label: 'Rooms', caption: 'Keep the verified room list current.', icon: glyph('domain', 'building.2'), href: '/admin?tab=rooms' as Href },
+  { label: 'Audit log', caption: 'Review protected events.', icon: glyph('verified_user', 'checkmark.shield'), href: '/admin?tab=audit' as Href },
+  { label: 'Academic calendar', caption: 'Official dates students and faculty see.', icon: glyph('calendar_today', 'calendar'), href: '/calendar' as Href },
+  { label: 'FAQ', caption: 'CAS procedures and requirements.', icon: glyph('menu_book', 'book'), href: '/faq' as Href },
+];
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -47,12 +57,17 @@ function formatDate(iso: string) {
 
 export default function AdminDashboardHome() {
   const router = useRouter();
-  const { profile } = useAuth();
-  const theme = useTheme();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const wide = width >= Layout.wideBreakpoint;
+  const compact = width < Layout.compactBreakpoint;
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [failed, setFailed] = useState({ users: false, tickets: false, actionReq: false, announcements: false, recent: false });
   const [stats, setStats] = useState({ users: 0, openTickets: 0, actionReq: 0, announcements: 0 });
   const [recentUsers, setRecentUsers] = useState<RecentUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const fetchData = useCallback(async () => {
     const [userCount, ticketData, actionCount, annCount, latestUsers] = await Promise.all([
@@ -71,6 +86,16 @@ export default function AdminDashboardHome() {
       announcements: annCount.count ?? 0,
     });
     setRecentUsers(latestUsers.data ?? []);
+    setFailed({
+      users: Boolean(userCount.error),
+      tickets: Boolean(ticketData.error),
+      actionReq: Boolean(actionCount.error),
+      announcements: Boolean(annCount.error),
+      recent: Boolean(latestUsers.error),
+    });
+    setLoadError([userCount, ticketData, actionCount, annCount, latestUsers].some(result => result.error)
+      ? 'Some overview figures could not be loaded.'
+      : null);
   }, []);
 
   const load = useCallback(async () => {
@@ -81,195 +106,104 @@ export default function AdminDashboardHome() {
 
   async function onRefresh() {
     setRefreshing(true);
+    setRefreshKey(key => key + 1);
     await fetchData();
     setRefreshing(false);
   }
 
   useEffect(() => { void load(); }, [load]);
 
+  const openQueue = () => router.navigate({ pathname: '/admin', params: { tab: 'tickets' } });
+  const known = (failedPart: boolean, value: number) => (loading || failedPart ? '–' : value);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-      <AppBackdrop />
+    <Screen>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />}
-        contentContainerStyle={styles.scroll}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={screenStyles.scroll}>
         <RoleHeroHeader
-          label="CAS Assist Administration"
-          title="System Overview"
-          subtitle={profile?.email ?? 'Monitor users, operations, and CAS service activity.'}
+          title="System overview"
+          subtitle="Accounts, advising requests and published notices across CAS Assist."
+          right={(
+            <>
+              <ActionButton label="Open advising queue" icon={{ ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' }} onPress={openQueue} />
+              <ActionButton label="Manage accounts" variant="secondary" icon={{ ios: 'person.2', android: 'manage_accounts', web: 'manage_accounts' }} onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'users' } })} />
+            </>
+          )}
         />
 
-        {loading ? (
-          <ActivityIndicator color={Academic.primary} style={styles.loader} />
-        ) : (
-          <>
-            <View style={styles.metricsRow}>
-              <MetricCard
-                label="Total users"
-                value={stats.users}
-                icon={{ ios: 'person.2', android: 'groups', web: 'groups' }}
-                tone="blue"
-              />
-              <MetricCard
-                label="Open tickets"
-                value={stats.openTickets}
-                icon={{ ios: 'clock', android: 'schedule', web: 'schedule' }}
-                tone="warning"
-              />
-              <MetricCard
-                label="Action required"
-                value={stats.actionReq}
-                icon={{ ios: 'exclamationmark.circle', android: 'priority_high', web: 'priority_high' }}
-                tone="error"
-              />
-              <MetricCard
-                label="Announcements"
-                value={stats.announcements}
-                icon={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }}
-                tone="success"
-              />
-            </View>
-          </>
-        )}
+        {loadError ? <Notice tone="error" message={loadError} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
 
-        <View style={styles.snapshotGrid}>
-          <SurfaceCard style={styles.snapshotCard}>
-            <SectionHeader title="Service activity" />
-            <View style={styles.snapshotRows}>
-              <View style={[styles.snapshotRow, { borderBottomColor: theme.border }]}>
-                <Text style={[styles.snapshotLabel, { color: theme.textSecondary }]}>Open requests</Text>
-                <Text style={[styles.snapshotValue, { color: theme.navy }]}>{stats.openTickets}</Text>
-              </View>
-              <View style={[styles.snapshotRow, { borderBottomColor: theme.border }]}>
-                <Text style={[styles.snapshotLabel, { color: theme.textSecondary }]}>Action required</Text>
-                <Text style={[styles.snapshotValue, { color: theme.navy }]}>{stats.actionReq}</Text>
-              </View>
-              <View style={styles.snapshotRow}>
-                <Text style={[styles.snapshotLabel, { color: theme.textSecondary }]}>Published updates</Text>
-                <Text style={[styles.snapshotValue, { color: theme.navy }]}>{stats.announcements}</Text>
-              </View>
-            </View>
-          </SurfaceCard>
-          <SurfaceCard style={styles.snapshotCard}>
-            <SectionHeader title="Account overview" />
-            <Text style={[styles.snapshotDescription, { color: theme.textSecondary }]}>The account registry is the source of truth for student, faculty, staff, and administrator access.</Text>
-            <View style={[styles.accountCallout, { backgroundColor: theme.softBlue }]}>
-              <Text style={[styles.accountCalloutValue, { color: theme.primary }]}>{stats.users}</Text>
-              <Text style={[styles.accountCalloutLabel, { color: theme.textSecondary }]}>registered accounts</Text>
-            </View>
-          </SurfaceCard>
+        <StatStrip
+          items={[
+            { label: 'Registered accounts', value: known(failed.users, stats.users), onPress: () => router.navigate({ pathname: '/admin', params: { tab: 'users' } }) },
+            { label: STATUS_LABEL.submitted, value: known(failed.tickets, stats.openTickets), detail: 'Waiting to be opened', color: colors.statusSubmitted, onPress: openQueue },
+            { label: STATUS_LABEL.action_required, value: known(failed.actionReq, stats.actionReq), detail: 'Waiting on students', color: colors.statusAction, onPress: openQueue },
+            { label: 'Published announcements', value: known(failed.announcements, stats.announcements), onPress: () => router.navigate({ pathname: '/admin', params: { tab: 'announce' } }) },
+          ]}
+        />
+
+        <View style={[styles.columns, wide && styles.columnsWide]}>
+          <ServiceQualityCard highlight onOpenQueue={openQueue} refreshKey={refreshKey} style={wide ? styles.sideColumn : undefined} />
+          <View style={[screenStyles.section, wide && styles.mainColumn]}>
+            <SectionHeader title="Recently registered" />
+            {loading ? (
+              <SurfaceCard style={styles.listCard}><SkeletonRows rows={4} avatar label="Loading recent accounts" /></SurfaceCard>
+            ) : recentUsers.length === 0 ? (
+              <Text style={[styles.quiet, { color: colors.textSecondary }]}>
+                {failed.recent ? 'Recent accounts could not be loaded.' : 'New account registry entries will appear here.'}
+              </Text>
+            ) : (
+              <ListCard>
+                {recentUsers.map(user => (
+                  <View key={user.id} style={styles.user}>
+                    <Avatar name={user.display_name || user.email} size={38} />
+                    <View style={styles.userCopy}>
+                      <Text style={[styles.userName, { color: colors.navy }]} numberOfLines={1}>{user.display_name}</Text>
+                      <Text style={[styles.userMeta, { color: colors.textSecondary }]} numberOfLines={1}>{user.email}</Text>
+                      {compact ? <Text style={[styles.userMeta, { color: colors.textSecondary }]}>{ROLE_NAME[user.role] ?? user.role}, joined {formatDate(user.created_at)}</Text> : null}
+                    </View>
+                    {compact ? null : (
+                      <View style={styles.userSide}>
+                        <Text style={[styles.userRole, { color: colors.navy }]}>{ROLE_NAME[user.role] ?? user.role}</Text>
+                        <Text style={[styles.userMeta, { color: colors.textSecondary }]}>Joined {formatDate(user.created_at)}</Text>
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </ListCard>
+            )}
+          </View>
         </View>
 
-        <SectionHeader title="Admin Tools" action="Open panel" onAction={() => router.navigate('/admin')} />
-        <View style={dashboardActionGridStyles.grid}>
-            <DashboardActionCard
-              label="Ticket Operations"
-              caption="Review and update active requests."
-              size="wide"
-            icon={{ ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'tickets' } })}
-          />
-          <DashboardActionCard
-            label="Post Announcement"
-            caption="Publish department-wide updates."
-            icon={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'announce' } })}
-          />
-          <DashboardActionCard
-            label="Document Requests"
-            caption="Open the authorized document queue."
-            icon={{ ios: 'doc.text', android: 'description', web: 'description' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'documents' } })}
-          />
-          <DashboardActionCard
-            label="Users"
-            caption="Manage account registry entries."
-            icon={{ ios: 'person.crop.circle.badge.checkmark', android: 'manage_accounts', web: 'manage_accounts' }}
-            onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'users' } })}
-          />
-          <DashboardActionCard
-            label="System Analytics"
-            caption="Review existing service metrics."
-            icon={{ ios: 'chart.bar.xaxis', android: 'analytics', web: 'analytics' }}
-            onPress={() => router.navigate('/analytics')}
-          />
-          {profile?.role === 'super_admin' ? (
-            <DashboardActionCard
-              label="Audit History"
-              caption="Review protected ticket events."
-              icon={{ ios: 'checkmark.shield', android: 'verified_user', web: 'verified_user' }}
-              onPress={() => router.navigate({ pathname: '/admin', params: { tab: 'audit' } })}
-            />
-          ) : null}
-        </View>
-
-        <SectionHeader title="Recently Registered" />
-        {recentUsers.length === 0 ? (
-          <EmptyState
-            title="No users yet"
-            message="New account registry entries will appear here."
-            icon={{ ios: 'person.2', android: 'groups', web: 'groups' }}
-          />
-        ) : (
-          recentUsers.map(user => (
-            <SurfaceCard key={user.id} style={styles.userCard}>
-              <View style={[styles.userAvatar, { backgroundColor: theme.softBlue }]}>
-                <Text style={[styles.userInitial, { color: theme.primary }]}>{(user.display_name || 'U')[0].toUpperCase()}</Text>
-              </View>
-              <View style={styles.userInfo}>
-                <Text style={[styles.userName, { color: theme.navy }]} numberOfLines={1}>{user.display_name}</Text>
-                <Text style={[styles.userEmail, { color: theme.textSecondary }]} numberOfLines={1}>{user.email}</Text>
-                <Text style={[styles.userDate, { color: theme.textSecondary }]}>Joined {formatDate(user.created_at)}</Text>
-              </View>
-              <StatusBadge label={user.role.replace('_', ' ')} tone={ROLE_TONE[user.role] ?? 'muted'} />
-            </SurfaceCard>
-          ))
+        {/* The rail already lists these on desktop; the phone dock does not. */}
+        {wide ? null : (
+          <View style={screenStyles.section}>
+            <SectionHeader title="More tools" />
+            <ListCard>
+              {MORE_TOOLS.map(tool => (
+                <LinkRow key={tool.label} label={tool.label} caption={tool.caption} icon={tool.icon} onPress={() => router.navigate(tool.href)} />
+              ))}
+            </ListCard>
+          </View>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  scroll: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingBottom: 128,
-    gap: Spacing.three,
-  },
-  pressed: { opacity: 0.84, transform: [{ scale: 0.985 }] },
-  loader: { marginTop: Spacing.four },
-  metricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
-  snapshotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
-  snapshotCard: { flexGrow: 1, flexBasis: 320, minWidth: 0, gap: Spacing.three },
-  snapshotRows: { gap: 0 },
-  snapshotRow: { minHeight: 42, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  snapshotLabel: { fontSize: 13, fontWeight: '600' },
-  snapshotValue: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  snapshotDescription: { fontSize: 13, lineHeight: 19 },
-  accountCallout: { minHeight: 58, borderRadius: 15, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  accountCalloutValue: { fontSize: 28, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  accountCalloutLabel: { fontSize: 13, fontWeight: '500' },
-  userCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  userAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.softBlue,
-  },
-  userInitial: { color: Academic.primary, fontSize: 18, fontWeight: '600' },
-  userInfo: { flex: 1, gap: 2 },
-  userName: { color: Academic.navy, fontSize: 15, fontWeight: '600' },
-  userEmail: { color: Academic.textSecondary, fontSize: 12 },
-  userDate: { color: Academic.textSecondary, fontSize: 11, fontWeight: '400' },
+  columns: { gap: Spacing.four },
+  columnsWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  sideColumn: { width: 400, flexShrink: 0 },
+  mainColumn: { flex: 1, minWidth: 0 },
+  listCard: { padding: 0 },
+  quiet: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22 },
+  user: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 12 },
+  userCopy: { flex: 1, minWidth: 0 },
+  userName: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22, fontWeight: '600' },
+  userMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  userSide: { alignItems: 'flex-end' },
+  userRole: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '500' },
 });

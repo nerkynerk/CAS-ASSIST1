@@ -9,8 +9,9 @@ const institutionalEmail = /^[^@\s]+@neu\.edu\.ph$/i;
 const actions = z.enum([
   'ordinary_admin', 'create_account', 'invite_account', 'approve_cas_access',
   'change_role', 'change_identity', 'recover_account', 'archive_account',
-  'delete_account', 'reactivate_account',
+  'delete_account', 'reactivate_account', 'decline_registration', 'manage_registry',
 ]);
+const UNTARGETED_ACTIONS: readonly string[] = ['ordinary_admin', 'create_account', 'invite_account', 'manage_registry'];
 
 const contextSchema = z.object({
   actor_id: uuid,
@@ -53,7 +54,7 @@ export async function authorizeAdminAction(
 ): Promise<AdminAuthorityContext> {
   if (!actions.safeParse(action).success) deny();
 
-  const requiresTarget = action !== 'ordinary_admin' && action !== 'create_account' && action !== 'invite_account';
+  const requiresTarget = !UNTARGETED_ACTIONS.includes(action);
   if ((requiresTarget && !uuid.safeParse(targetId).success) || (!requiresTarget && targetId !== undefined)) {
     throw new AdminAuthorizationError(400, 'This administrative action requires the correct single target.');
   }
@@ -114,15 +115,19 @@ export async function authorizeAdminAction(
     // These can grant CAS access indirectly, as well as by explicit approval.
     case 'create_account':
     case 'invite_account':
+    // Registrar rosters create student identities and memberships.
+    case 'manage_registry':
     case 'approve_cas_access':
     case 'change_role':
     case 'change_identity':
     case 'reactivate_account':
+    // Permanent account retirement (specification section 15.1).
+    case 'delete_account':
       if (context.actor_level !== 'primary') deny();
       break;
     case 'recover_account':
     case 'archive_account':
-    case 'delete_account':
+    case 'decline_registration':
       break;
     default:
       deny();

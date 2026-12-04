@@ -614,7 +614,7 @@ Report missing tests and checks that could not be performed.
 
 ### Phase 6 — Final Review
 
-Provide a completion report containing:
+For each task that changes repository files, save a Markdown change report in `docs/reviewer/` and link it in the completion message. Use the report to record:
 
 1. Approved enhancement implemented.
 2. Research requirement addressed.

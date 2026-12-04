@@ -179,13 +179,13 @@ do $$ begin
   begin
     delete from public.users_account_registry where id = 'a2100000-0000-4000-8000-000000000001';
     raise exception 'FAIL: primary profile deletion accepted';
-  exception when foreign_key_violation then
+  exception when foreign_key_violation or restrict_violation then
     raise notice 'PASS: authority foreign key prevents profile deletion';
   end;
   begin
     delete from auth.users where id = 'a2100000-0000-4000-8000-000000000001';
     raise exception 'FAIL: primary Auth deletion accepted';
-  exception when foreign_key_violation then
+  exception when foreign_key_violation or restrict_violation then
     raise notice 'PASS: authority foreign key prevents cascaded Auth deletion';
   end;
 end $$;

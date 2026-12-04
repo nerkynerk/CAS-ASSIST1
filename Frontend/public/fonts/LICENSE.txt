@@ -1,0 +1,6 @@
+Albert Sans (Pria Ravichandran), Newsreader (Production Type) and Public Sans (USWDS)
+are distributed under the SIL Open Font License, Version 1.1. https://openfontlicense.org
+
+The files in this folder are unmodified Latin subsets of the variable fonts as
+served by Google Fonts, self-hosted so CAS Assist makes no third-party font
+requests. Newsreader is no longer referenced by the stylesheet.

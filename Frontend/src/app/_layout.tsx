@@ -1,45 +1,47 @@
 import { DarkTheme, DefaultTheme, ThemeProvider, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Fonts, ReadableWidth, Spacing, TypeScale } from '@/constants/theme';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
+import ActivationScreen from '@/components/auth/activation-screen';
+import { AuthFrame } from '@/components/auth/auth-frame';
 import AuthenticatedErrorBoundary from '@/components/authenticated-error-boundary';
 import AuthLandingScreen from '@/components/auth/auth-landing-screen';
 import LoginScreen from '@/components/auth/login-screen';
-import RegisterScreen from '@/components/auth/register-screen';
+import ResetPasswordScreen from '@/components/auth/reset-password-screen';
 import VerificationPendingScreen from '@/components/auth/verification-pending-screen';
-import { Academic, FloatingChatButton } from '@/components/ui/academic-ui';
+import { ActionButton, SealMark, heading } from '@/components/ui/academic-ui';
+import { KeyboardRoot } from '@/components/ui/keyboard';
 import { AuthProvider, useAuth, type LoginCategory } from '@/context/auth';
+import { NotificationsProvider } from '@/context/notifications';
 import { AppThemeProvider, useAppTheme } from '@/context/theme';
+import { CampusBackdrop } from '@/components/campus-backdrop';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
+import { takeActivationLink } from '@/lib/activation';
 import { publicConfigError } from '@/lib/config';
 
-type AuthView = 'landing' | 'login' | 'register';
+type AuthView = 'landing' | 'login';
+
+/** Width of the page beside the brand panel for each signed-out step. */
+const AUTH_WIDTH: Record<AuthView, number> = { landing: 760, login: 460 };
 
 const styles = StyleSheet.create({
   // Must be above AnimatedSplashOverlay (zIndex 1000) on native,
   // and above everything on web.
-  authContainer: { flex: 1, backgroundColor: Academic.background },
-  configTitle: { color: Academic.navy, fontSize: 22, fontWeight: '600', textAlign: 'center' },
-  configMessage: { color: Academic.textSecondary, fontSize: 15, lineHeight: 22, textAlign: 'center' },
-  configButton: {
-    minWidth: 180,
-    height: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: Academic.primary,
-  },
-  configButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   loading: {
+    ...StyleSheet.absoluteFill,
     zIndex: 1001,
     elevation: 1001,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Academic.background,
+    gap: Spacing.four,
+    padding: Spacing.four,
   },
+  configTitle: { fontFamily: Fonts.display, fontSize: TypeScale.title, lineHeight: 32, fontWeight: '600', textAlign: 'center' },
+  configMessage: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 24, textAlign: 'center', maxWidth: ReadableWidth },
 });
 
 // Mount operational routes only after profile and CAS access checks.
@@ -60,7 +62,6 @@ function AuthenticatedWorkspace({
   resetRouteOnAuth: boolean;
 }) {
   const router = useRouter();
-  const { profile } = useAuth();
   const resetUserRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -73,21 +74,25 @@ function AuthenticatedWorkspace({
 
   return (
     <AuthenticatedErrorBoundary onSignOut={onSignOut}>
-      <AppTabs key={userId} />
-      {profile?.hasActiveCasAccess ? <FloatingChatButton /> : null}
+      <NotificationsProvider key={userId}>
+        <AppTabs />
+      </NotificationsProvider>
       <PushSetup />
     </AuthenticatedErrorBoundary>
   );
 }
 
 function AppGate() {
-  const { session, profile, isLoading, isProfileLoading, signOut } = useAuth();
+  const { session, profile, isLoading, isProfileLoading, passwordRecovery, signOut } = useAuth();
+  const { colors } = useAppTheme();
   const [authView, setAuthView] = useState<AuthView>('landing');
   const [loginCategory, setLoginCategory] = useState<LoginCategory>('student');
   const hadSessionRef = useRef(false);
   const hasAuthenticatedSessionRef = useRef(false);
   const previousSessionUserIdRef = useRef<string | null>(null);
   const [resetRouteOnAuth, setResetRouteOnAuth] = useState(false);
+  // An invitation link opens activation whether or not someone is signed in on this browser.
+  const [activation, setActivation] = useState(takeActivationLink);
 
   useEffect(() => {
     if (!session && hadSessionRef.current) {
@@ -109,14 +114,10 @@ function AppGate() {
 
   if (publicConfigError) {
     return (
-      <View style={[styles.authContainer, styles.loading]}>
-        <Text style={styles.configTitle}>CAS Assist needs configuration</Text>
-        <Text style={styles.configMessage}>{publicConfigError}</Text>
-        <Pressable style={styles.configButton} onPress={() => {
-          if (typeof window !== 'undefined') window.location.reload();
-        }}>
-          <Text style={styles.configButtonText}>Retry</Text>
-        </Pressable>
+      <View role="main" style={[styles.loading, { backgroundColor: colors.page }]}>
+        <Text {...heading(1)} style={[styles.configTitle, { color: colors.navy }]}>CAS Assist needs configuration</Text>
+        <Text style={[styles.configMessage, { color: colors.textSecondary }]}>{publicConfigError}</Text>
+        {Platform.OS === 'web' ? <ActionButton label="Retry" onPress={() => window.location.reload()} /> : null}
       </View>
     );
   }
@@ -125,11 +126,29 @@ function AppGate() {
   // the AnimatedSplashOverlay above handles the loading moment.
   if (isLoading || isProfileLoading) {
     return (
-      <View style={[StyleSheet.absoluteFill, styles.loading]}>
-        <ActivityIndicator size="large" color={Academic.primary} />
+      <View role="status" aria-label="Opening CAS Assist" style={[styles.loading, { backgroundColor: colors.page }]}>
+        <SealMark size={84} decorative />
+        <ActivityIndicator color={colors.accent} />
       </View>
     );
   }
+
+  if (activation) {
+    return (
+      <ActivationScreen
+        token={activation.kind === 'token' ? activation.token : null}
+        onFinished={() => {
+          window.history.replaceState(null, '', '/');
+          setActivation(null);
+          // A different person may be signed in on this browser; the new account signs in next.
+          if (session) void signOut();
+          else setAuthView('login');
+        }}
+      />
+    );
+  }
+
+  if (session && passwordRecovery) return <ResetPasswordScreen />;
 
   if (session && profile) {
     const hasKnownRole = ['student', 'faculty', 'staff', 'super_admin'].includes(profile.role);
@@ -141,7 +160,7 @@ function AppGate() {
   }
 
   return (
-    <View style={styles.authContainer}>
+    <AuthFrame step={authView} maxWidth={AUTH_WIDTH[authView]}>
       {authView === 'landing' ? (
         <AuthLandingScreen
           onSelectCategory={category => {
@@ -149,19 +168,10 @@ function AppGate() {
             setAuthView('login');
           }}
         />
-      ) : authView === 'login' ? (
-        <LoginScreen
-          category={loginCategory}
-          onNavigateToRegister={() => setAuthView('register')}
-          onChangeCategory={() => setAuthView('landing')}
-        />
       ) : (
-        <RegisterScreen
-          onNavigateToLogin={() => setAuthView('login')}
-          onChangeAccountType={() => setAuthView('landing')}
-        />
+        <LoginScreen category={loginCategory} onChangeCategory={() => setAuthView('landing')} />
       )}
-    </View>
+    </AuthFrame>
   );
 }
 
@@ -176,7 +186,8 @@ function ThemedApplication() {
       colors: {
         ...base.colors,
         primary: colors.primary,
-        background: colors.background,
+        // Transparent so the campus photo (CampusBackdrop) shows behind every screen.
+        background: 'transparent',
         card: colors.backgroundElement,
         text: colors.text,
         border: colors.border,
@@ -187,7 +198,10 @@ function ThemedApplication() {
   return (
     <ThemeProvider value={navigationTheme}>
       <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
-      <AppGate />
+      <View style={{ flex: 1, backgroundColor: colors.page }}>
+        <CampusBackdrop />
+        <AppGate />
+      </View>
       {Platform.OS !== 'web' && <AnimatedSplashOverlay />}
     </ThemeProvider>
   );
@@ -195,10 +209,12 @@ function ThemedApplication() {
 
 export default function RootLayout() {
   return (
-    <AppThemeProvider>
-      <AuthProvider>
-        <ThemedApplication />
-      </AuthProvider>
-    </AppThemeProvider>
+    <KeyboardRoot>
+      <AppThemeProvider>
+        <AuthProvider>
+          <ThemedApplication />
+        </AuthProvider>
+      </AppThemeProvider>
+    </KeyboardRoot>
   );
 }

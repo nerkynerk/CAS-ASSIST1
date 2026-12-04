@@ -1,0 +1,7 @@
+.env*
+dist/
+docs/
+scripts/
+supabase/
+test/
+vitest.config.ts

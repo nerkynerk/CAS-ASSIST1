@@ -1,422 +1,335 @@
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  useWindowDimensions,
   View,
+  type PressableStateCallbackType,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
+import RoleGuard from '@/components/role-guard';
+import { VisitCallCard } from '@/components/visits/visit-call-card';
+import { AttachmentPickerList } from '@/components/tickets/attachment-list';
+import { QueueEstimateCard } from '@/components/tickets/queue-estimate-card';
+import { TicketCategoryPicker, readCategorySuggestion, useTicketCategories, type CategorySuggestion } from '@/components/tickets/ticket-category-picker';
 import {
-  Academic,
   AcademicIcon,
   ActionButton,
-  AppBackdrop,
   EmptyState,
-  IconButton,
-  MetricCard,
+  FilterChips,
+  ListCard,
+  Notice,
   RoleHeroHeader,
   SectionHeader,
-  StatusBadge,
   SurfaceCard,
-  formatCategory,
-  shortRef,
+  SearchField,
+  TextField,
+  TicketStatusBadge,
+  formatRelative,
+  heading,
+  rowFeedback,
 } from '@/components/ui/academic-ui';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { Disclosure } from '@/components/ui/disclosure';
+import { KeyboardScrollView } from '@/components/ui/keyboard';
+import { Screen, screenStyles } from '@/components/ui/screen';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, Radius, ReadableWidth, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
-import { useTheme } from '@/hooks/use-theme';
-import RoleGuard from '@/components/role-guard';
-import { BentoGrid, BentoPanel } from '@/components/dashboard/dashboard-primitives';
+import { useAppTheme } from '@/context/theme';
+import { apiConfigured, apiPost } from '@/lib/api';
+import { uploadTicketAttachment } from '@/lib/attachments';
+import { describeError } from '@/lib/errors';
+import type { PickedFile } from '@/lib/file-picker-types';
+import { randomUuid } from '@/lib/ids';
 import { supabase } from '@/lib/supabase';
-
-const EXEC_E = (5 + 45 + 15) / 3;
-const ACTIVE_STATUSES = ['submitted', 'under_evaluation', 'action_required'];
-
-interface QueueMetrics {
-  L: number;
-  lambda: number;
-  W: number | null;
-  position: number | null;
-  estimatedMinutes: number | null;
-}
+import { ACTIVE_TICKET_STATUSES, TICKET_STATUSES, requestReference, statusLabel, type TicketStatus } from '@/lib/tickets';
 
 interface Ticket {
   id: string;
+  reference_no: number | null;
   category: string;
   description: string;
   status: string;
-  priority: string;
   created_at: string;
-  updated_at?: string;
+  updated_at: string;
 }
 
-type RequestFilter = 'active' | 'completed' | 'all';
-type ScreenView = 'list' | 'new';
+type RequestFilter = 'active' | 'resolved' | 'all';
+type CreatedTicket = { id: string; reference_no: number; duplicate: boolean };
 
-const STATUS_LABEL: Record<string, string> = {
-  submitted: 'In Queue',
-  under_evaluation: 'Under Evaluation',
-  action_required: 'Action Required',
-  resolved: 'Completed',
-};
+const DESCRIPTION_LIMIT = 2000;
+/** The category suggestion reads the opening of the description. */
+const CLASSIFY_LIMIT = 800;
+const MAX_FILES_AT_SUBMISSION = 5;
 
-const STATUS_TONE: Record<string, 'blue' | 'warning' | 'success' | 'muted'> = {
-  submitted: 'warning',
-  under_evaluation: 'blue',
-  action_required: 'warning',
-  resolved: 'success',
-};
-
-const CATEGORIES = [
-  'General Inquiry',
-  'Grades',
-  'Document Request',
-  'Others',
-];
-
-async function computeQueueMetrics(userId: string): Promise<QueueMetrics> {
-  const since24h = new Date(Date.now() - 86_400_000).toISOString();
-
-  const [{ data: unresolved }, { count: lambda }] = await Promise.all([
-    supabase
-      .from('advising_ticket_pipeline')
-      .select('id, student_id, created_at')
-      .in('status', ACTIVE_STATUSES)
-      .eq('state', 'active')
-      .order('created_at', { ascending: true }),
-    supabase
-      .from('advising_ticket_pipeline')
-      .select('id', { count: 'exact', head: true })
-      .gte('created_at', since24h),
-  ]);
-
-  const L = unresolved?.length ?? 0;
-  const lam = lambda ?? 0;
-  const W = lam > 0 ? L / lam : null;
-  const studentTickets = (unresolved ?? []).filter(t => t.student_id === userId);
-  let position: number | null = null;
-
-  if (studentTickets.length > 0) {
-    const idx = (unresolved ?? []).findIndex(t => t.id === studentTickets[0].id);
-    position = idx + 1;
-  }
-
-  const estimatedMinutes = position !== null ? Math.round(EXEC_E * position) : null;
-  return { L, lambda: lam, W, position, estimatedMinutes };
+function isActiveStatus(status: string) {
+  return (ACTIVE_TICKET_STATUSES as readonly string[]).includes(status);
 }
 
-function formatDateTime(iso: string) {
-  return new Date(iso).toLocaleString('en-PH', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-
-function CurrentTicketCard({
-  ticket,
-  metrics,
-}: {
-  ticket: Ticket;
-  metrics: QueueMetrics | null;
-}) {
-  const minutes = metrics?.estimatedMinutes;
-  const colors = useTheme();
-
-  return (
-    <View style={[styles.currentTicketCard, { backgroundColor: colors.primary }]}>
-      <View style={styles.currentText}>
-        <Text style={[styles.currentLabel, { color: colors.background }]}>Current Active Ticket</Text>
-        <View style={styles.currentRefRow}>
-          <Text style={[styles.currentRef, { color: colors.background }]}>{shortRef(ticket.id)}</Text>
-          <View style={styles.currentCategoryPill}>
-            <Text style={[styles.currentCategoryText, { color: colors.background }]}>{formatCategory(ticket.category)}</Text>
-          </View>
-        </View>
-        <View style={styles.currentStats}>
-          <View>
-            <Text style={[styles.currentStatLabel, { color: colors.background }]}>Students ahead</Text>
-            <Text style={[styles.currentStatValue, { color: colors.background }]}>
-              {metrics?.position ? Math.max(metrics.position - 1, 0) : '--'}
-            </Text>
-          </View>
-          <View>
-            <Text style={[styles.currentStatLabel, { color: colors.background }]}>Est. wait</Text>
-            <Text style={[styles.currentStatValue, { color: colors.background }]}>
-              {minutes ? `${minutes} min` : '--'}
-            </Text>
-          </View>
-        </View>
-      </View>
-      <View style={styles.currentClock}>
-        <AcademicIcon
-          name={{ ios: 'clock', android: 'schedule', web: 'schedule' }}
-          color="rgba(255,255,255,0.24)"
-          size={72}
-        />
-      </View>
-    </View>
-  );
-}
-
-function RequestListCard({ ticket, onPress }: { ticket: Ticket; onPress: () => void }) {
-  const isComplete = ticket.status === 'resolved';
-  const tone = STATUS_TONE[ticket.status] ?? 'muted';
-  const colors = useTheme();
-
+function RequestRow({ ticket, label, onPress }: { ticket: Ticket; label: string; onPress: () => void }) {
+  const { colors } = useAppTheme();
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Open request ${shortRef(ticket.id)}`}
-      style={({ pressed }) => [styles.requestPressable, pressed && styles.pressed]}>
-      <SurfaceCard style={styles.requestCard}>
-      <View style={[styles.requestIcon, { backgroundColor: isComplete ? colors.successBg : colors.muted }]}>
-        <AcademicIcon
-          name={
-            isComplete
-              ? { ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }
-              : ticket.status === 'under_evaluation'
-                ? { ios: 'clock', android: 'schedule', web: 'schedule' }
-                : { ios: 'doc.text', android: 'description', web: 'description' }
-          }
-          color={isComplete ? colors.success : colors.primary}
-          size={22}
-        />
-      </View>
-      <View style={styles.requestCardBody}>
-        <View style={styles.requestMetaRow}>
-          <Text style={[styles.requestRef, { color: colors.primary }]}>{shortRef(ticket.id)}</Text>
-          <StatusBadge label={STATUS_LABEL[ticket.status] ?? ticket.status} tone={tone} />
+      accessibilityRole="link"
+      style={(state: PressableStateCallbackType & { hovered?: boolean }) => [styles.row, rowFeedback(colors, state)]}>
+      <View style={styles.rowMain}>
+        <View style={styles.rowHead}>
+          <Text {...heading(2)} style={[styles.rowTitle, { color: colors.navy }]} numberOfLines={1}>{label}</Text>
+          <TicketStatusBadge status={ticket.status} />
         </View>
-        <Text style={[styles.requestTitle, { color: colors.navy }]} numberOfLines={1}>{formatCategory(ticket.category)}</Text>
-        <Text style={[styles.requestDate, { color: colors.textSecondary }]} numberOfLines={1}>
-          {isComplete ? 'Completed' : 'Submitted'}: {formatDateTime(ticket.created_at)}
+        <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>
+          {requestReference(ticket)}, submitted {formatRelative(ticket.created_at)}{ticket.updated_at !== ticket.created_at ? `, updated ${formatRelative(ticket.updated_at)}` : ''}
         </Text>
+        <Text style={[styles.rowDescription, { color: colors.textSecondary }]} numberOfLines={2}>{ticket.description}</Text>
+        {ticket.status === 'action_required' ? (
+          <Text style={[styles.rowUrgent, { color: colors.warning }]}>CAS staff asked for more information. Open it to reply.</Text>
+        ) : null}
       </View>
-      <AcademicIcon
-        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-        color={colors.textTertiary}
-        size={18}
-      />
-      </SurfaceCard>
+      <AcademicIcon name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} color={colors.textTertiary} size={18} />
     </Pressable>
   );
 }
 
-type RequestFilterOption = { value: string; label: string };
+/** Retired advising type: document concerns are handled in Document requests (migration 202611290002). */
+const DOCUMENT_TYPE_CODE = 'document_request';
 
-function RequestFilterSelect({
-  label,
-  value,
-  options,
-  expanded,
-  onPress,
-}: {
-  label: string;
-  value: string;
-  options: RequestFilterOption[];
-  expanded: boolean;
-  onPress: () => void;
+function NewRequestForm({ onCancel, onSubmitted }: {
+  onCancel: () => void;
+  onSubmitted: (ticket: CreatedTicket, failedUploads: number) => void;
 }) {
-  const colors = useTheme();
-  const selected = options.find(option => option.value === value)?.label ?? value;
-
-  return (
-    <View style={styles.requestFilterSelect}>
-      <Text style={[styles.requestFilterLabel, { color: colors.textSecondary }]}>{label}</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${label}: ${selected}`}
-        accessibilityState={{ expanded }}
-        onPress={onPress}
-        style={({ pressed }) => [styles.requestFilterControl, { backgroundColor: colors.muted, borderColor: expanded ? colors.primary : colors.border }, pressed && styles.pressed]}>
-        <Text style={[styles.requestFilterControlText, { color: colors.text }]} numberOfLines={1}>{selected}</Text>
-        <AcademicIcon
-          name={expanded
-            ? { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }
-            : { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }}
-          color={colors.textSecondary}
-          size={16}
-          animated={false}
-        />
-      </Pressable>
-    </View>
-  );
-}
-
-function NewTicketForm({
-  onBack,
-  onSubmitted,
-  userId,
-}: {
-  onBack: () => void;
-  onSubmitted: (ticketId: string | null) => Promise<void>;
-  userId: string | undefined;
-}) {
-  const colors = useTheme();
+  const { colors } = useAppTheme();
   const { profile } = useAuth();
+  const router = useRouter();
+  const { labelOf } = useTicketCategories();
+  const { width } = useWindowDimensions();
+  // Side-by-side panels need tablet width; phones stack them at full width.
+  const compact = width < Layout.compactBreakpoint;
   const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const [submitting, setSubmitting] = useState<'creating' | 'uploading' | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [suggestion, setSuggestion] = useState<CategorySuggestion | null>(null);
+  const [suggestionError, setSuggestionError] = useState(false);
+  const [classifying, setClassifying] = useState(false);
+  const requestId = useRef(0);
+  // One key per draft: a retried submission returns the request already created
+  // instead of creating a second one (FR-22, review L1).
+  const idempotencyKey = useRef(randomUuid());
+  const trimmed = description.trim();
 
-  async function handleSubmit() {
-    if (!profile?.hasActiveCasAccess || submitting) return;
-    setFormError(null);
-    if (!category) { setFormError('Please select a category.'); return; }
-    if (!description.trim()) { setFormError('Please describe your concern.'); return; }
-    if (!userId) { setFormError('User session expired. Please sign in again.'); return; }
+  function editDescription(text: string) {
+    requestId.current += 1;
+    setDescription(text);
+    setSuggestion(null);
+    setSuggestionError(false);
+    setClassifying(false);
+  }
 
-    setSubmitting(true);
-    const { data, error } = await supabase
-      .from('advising_ticket_pipeline')
-      .insert({
-        student_id: userId,
-        category: category.toLowerCase().replace(/ /g, '_'),
-        description: description.trim(),
-        priority: 'normal',
-        status: 'submitted',
-      })
-      .select('id')
-      .single();
-    setSubmitting(false);
-
-    if (error) {
-      setFormError('Failed to submit request. Please try again.');
-    } else {
-      setCategory('');
-      setDescription('');
-      await onSubmitted(data?.id ?? null);
-      onBack();
+  async function suggestCategory() {
+    if (!profile?.hasActiveCasAccess || classifying || trimmed.length < 3) return;
+    const id = ++requestId.current;
+    setClassifying(true);
+    setSuggestion(null);
+    setSuggestionError(false);
+    try {
+      const response = await apiPost('/api/ai/classify', { text: trimmed.slice(0, CLASSIFY_LIMIT) });
+      if (id === requestId.current) setSuggestion(readCategorySuggestion(response, labelOf));
+    } catch {
+      if (id === requestId.current) setSuggestionError(true);
+    } finally {
+      if (id === requestId.current) setClassifying(false);
     }
   }
 
+  async function submit() {
+    if (!profile?.hasActiveCasAccess || submitting) return;
+    setFormError(null);
+    if (trimmed.length < 10) { setFormError('Describe your concern in at least 10 characters so staff can act on it.'); return; }
+    if (!category) { setFormError('Choose a request type.'); return; }
+
+    setSubmitting('creating');
+    const { data, error } = await supabase.rpc('create_advising_ticket', {
+      p_category: category,
+      p_description: trimmed,
+      p_idempotency_key: idempotencyKey.current,
+    });
+    if (error || !data) {
+      setSubmitting(null);
+      setFormError(describeError(error, 'Your request was not submitted. Try again; your text is kept here.'));
+      return;
+    }
+    const created = data as CreatedTicket;
+
+    let failedUploads = 0;
+    if (!created.duplicate && files.length) {
+      setSubmitting('uploading');
+      for (const file of files) {
+        try {
+          await uploadTicketAttachment(created.id, file);
+        } catch {
+          failedUploads += 1;
+        }
+      }
+    }
+    setSubmitting(null);
+    onSubmitted(created, failedUploads);
+  }
+
   return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-        <AppBackdrop />
-        <ScrollView
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={styles.scroll}>
-        <View style={styles.pageHeader}>
-          <IconButton
-            icon={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-            onPress={onBack}
-            label="Back to requests"
-            bg={colors.muted}
-            color={colors.textSecondary}
-          />
-          <Text style={[styles.pageTitle, { color: colors.navy }]}>New Request</Text>
-        </View>
-
-        <Text style={[styles.formIntro, { color: colors.textSecondary }]}>Choose the service area and describe what the CAS service desk needs to help with. Fields marked required must be completed before submission.</Text>
-
-        {formError ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{formError}</Text>
-          </View>
-        ) : null}
-
-        <SectionHeader title="Request Type · Required" />
-        <View style={styles.chipGrid}>
-          {CATEGORIES.map(c => {
-            const active = category === c;
-            return (
-              <Pressable
-                key={c}
-                onPress={() => setCategory(c)}
-                style={[styles.choiceChip, { backgroundColor: colors.card, borderColor: colors.border }, active && { backgroundColor: colors.primary, borderColor: colors.primary }]}>
-                <Text style={[styles.choiceChipText, { color: active ? colors.background : colors.textSecondary }]}>{c}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <SectionHeader title="Details · Required" />
-        <TextInput
-          style={[styles.textarea, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
-          placeholder="Please provide as much detail as possible..."
-          placeholderTextColor={colors.textSecondary}
+    <View style={compact ? styles.formStack : styles.formLayout}>
+      <SurfaceCard style={compact ? styles.formPanelCompact : styles.formCard}>
+        <SectionHeader title="1. Describe your concern" description="English, Filipino or Taglish. Include subject codes, terms and what you need from CAS." />
+        <TextField
+          label="Details"
           value={description}
-          onChangeText={setDescription}
+          onChangeText={editDescription}
           multiline
           numberOfLines={6}
-          maxLength={800}
-          textAlignVertical="top"
+          maxLength={DESCRIPTION_LIMIT}
+          placeholder="e.g. I failed MATH 101 last term and need advising on which subjects I can take this semester."
+          hint={`${description.length}/${DESCRIPTION_LIMIT} characters`}
         />
-        <Text style={[styles.charCount, { color: colors.textSecondary }]}>{description.length}/800</Text>
 
-        <Pressable
-          onPress={onBack}
-          style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}>
-          <Text style={[styles.cancelButtonText, { color: colors.primary }]}>Cancel</Text>
-        </Pressable>
-        <Pressable
-          style={({ pressed }) => [styles.submitButton, (pressed || submitting) && styles.pressed]}
-          onPress={handleSubmit}
-          disabled={submitting}>
-          {submitting ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.submitButtonText}>Submit Request</Text>
-          )}
-        </Pressable>
-      </ScrollView>
-    </SafeAreaView>
+        <SectionHeader title="2. Choose a request type" description="You decide the type. The suggestion is optional." />
+        {apiConfigured ? (
+          <View style={styles.suggestRow}>
+            <ActionButton
+              label="Suggest a type from my description"
+              variant="secondary"
+              size="sm"
+              icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
+              onPress={suggestCategory}
+              loading={classifying}
+              disabled={Boolean(submitting) || trimmed.length < 3}
+            />
+          </View>
+        ) : null}
+        {suggestionError ? <Notice tone="warning" message="Suggestion unavailable right now. Choose a type below; your request is not affected." /> : null}
+        <Disclosure open={suggestion !== null} gap={Spacing.three}>
+          {suggestion?.code === DOCUMENT_TYPE_CODE ? (
+            <View style={[styles.suggestion, { borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}>
+              <Text style={[styles.suggestionTitle, { color: colors.navy }]} accessibilityLiveRegion="polite">This sounds like a document request</Text>
+              <Text style={[styles.suggestionText, { color: colors.textSecondary }]}>Certificates, forms and records, and questions about them, go to Document requests, where you can also message CAS staff.</Text>
+              <ActionButton label="Open Document requests" variant="ghost" size="sm" flush onPress={() => router.navigate('/documents' as Href)} />
+            </View>
+          ) : suggestion ? (
+            <View style={[styles.suggestion, { borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}>
+              <Text style={[styles.suggestionTitle, { color: colors.navy }]} accessibilityLiveRegion="polite">
+                {suggestion.uncertain ? 'Not sure. A person should review this.' : `Suggested type: ${suggestion.label}`}
+              </Text>
+              <Text style={[styles.suggestionText, { color: colors.textSecondary }]}>{suggestion.explanation}</Text>
+              <ActionButton
+                label={category === suggestion.code ? 'Suggestion applied' : `Use ${suggestion.label}`}
+                variant="ghost"
+                size="sm"
+                flush
+                disabled={Boolean(submitting) || category === suggestion.code}
+                onPress={() => setCategory(suggestion.code)}
+              />
+            </View>
+          ) : null}
+        </Disclosure>
+        <TicketCategoryPicker value={category} onChange={setCategory} disabled={Boolean(submitting)} detailed />
+        <Text style={[styles.suggestionText, { color: colors.textSecondary }]}>
+          Need a certificate, form or record?{' '}
+          <Text accessibilityRole="link" onPress={() => router.navigate('/documents' as Href)} style={[styles.inlineLink, { color: colors.accent }]}>Use Document requests</Text>.
+        </Text>
+
+        <SectionHeader title="3. Attach files (optional)" description="Grades, a study plan, a checklist or a form the office needs." />
+        <AttachmentPickerList files={files} onChange={setFiles} max={MAX_FILES_AT_SUBMISSION} disabled={Boolean(submitting)} />
+
+        {formError ? <Notice tone="error" message={formError} /> : null}
+        <View style={[styles.formActions, compact && styles.formActionsCompact]}>
+          <ActionButton label="Cancel" variant="secondary" onPress={onCancel} disabled={Boolean(submitting)} />
+          <ActionButton
+            label={submitting === 'uploading' ? 'Attaching files…' : 'Submit request'}
+            icon={{ ios: 'paperplane', android: 'send', web: 'send' }}
+            onPress={submit}
+            loading={Boolean(submitting)}
+          />
+        </View>
+      </SurfaceCard>
+
+      <SurfaceCard style={compact ? styles.formPanelCompact : styles.formAside}>
+        <Text {...heading(2)} style={[styles.asideTitle, { color: colors.navy }]}>What happens next</Text>
+        {TICKET_STATUSES.map((stage: TicketStatus, index) => (
+          <View key={stage} style={styles.asideStep}>
+            <Text style={[styles.asideNumber, { color: colors.accent }]}>{index + 1}</Text>
+            <View style={styles.asideCopy}>
+              <Text style={[styles.asideStage, { color: colors.navy }]}>{statusLabel(stage)}</Text>
+              <Text style={[styles.asideText, { color: colors.textSecondary }]}>
+                {stage === 'submitted' ? 'You get a REQ reference number right away.'
+                  : stage === 'under_evaluation' ? 'A CAS staff member reviews your concern.'
+                    : stage === 'action_required' ? 'If staff need more, they ask you here and you reply on the request.'
+                      : 'An authorized person records the outcome. AI never decides.'}
+              </Text>
+            </View>
+          </View>
+        ))}
+      </SurfaceCard>
+    </View>
   );
 }
 
 function TicketsScreenContent() {
   const { profile, session } = useAuth();
   const router = useRouter();
-  const colors = useTheme();
-  const [view, setView] = useState<ScreenView>('list');
+  const params = useLocalSearchParams<{ compose?: string | string[] }>();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const { labelOf } = useTicketCategories();
+  const compact = width < Layout.compactBreakpoint;
+  const wide = width >= Layout.wideBreakpoint;
+  const composeParam = Array.isArray(params.compose) ? params.compose[0] : params.compose;
+  const [composing, setComposing] = useState(composeParam === '1');
   const [filter, setFilter] = useState<RequestFilter>('active');
   const [query, setQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [openRequestFilter, setOpenRequestFilter] = useState<'status' | 'category' | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [metrics, setMetrics] = useState<QueueMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [updateAlert, setUpdateAlert] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-
   const userId = profile?.id ?? session?.user.id;
+  const canSubmit = Boolean(profile?.hasActiveCasAccess);
   const fetchRef = useRef<(() => Promise<void>) | undefined>(undefined);
+
+  useEffect(() => {
+    if (composeParam === '1' && canSubmit) setComposing(true);
+  }, [canSubmit, composeParam]);
 
   const fetchTickets = useCallback(async () => {
     if (!userId) return;
-    const [{ data, error }, queueMetrics] = await Promise.all([
-      supabase
-        .from('advising_ticket_pipeline')
-        .select('id, category, description, status, priority, created_at, updated_at')
-        .eq('student_id', userId)
-        .eq('state', 'active')
-        .order('created_at', { ascending: false }),
-      computeQueueMetrics(userId),
-    ]);
-
-    setLoadError(error ? 'We could not load your requests. Please refresh and try again.' : null);
-    setTickets(data ?? []);
-    setMetrics(queueMetrics);
+    const { data, error } = await supabase
+      .from('advising_ticket_pipeline')
+      .select('id, reference_no, category, description, status, created_at, updated_at')
+      .eq('student_id', userId)
+      .eq('state', 'active')
+      .order('updated_at', { ascending: false });
+    setLoadError(error ? describeError(error, 'Your requests could not be loaded. Try again.') : null);
+    if (!error) setTickets((data as Ticket[] | null) ?? []);
   }, [userId]);
 
   useEffect(() => { fetchRef.current = fetchTickets; }, [fetchTickets]);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    if (!userId) return;
     setLoading(true);
-    await fetchTickets();
-    setLoading(false);
-  }, [fetchTickets]);
+    void fetchTickets().finally(() => setLoading(false));
+    const channel = supabase
+      .channel(`tickets-${userId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'advising_ticket_pipeline', filter: `student_id=eq.${userId}` }, payload => {
+        const next = payload.new as { id: string; reference_no: number | null; status: string };
+        setUpdateAlert(`${requestReference(next)} is now ${statusLabel(next.status)}.`);
+        void fetchRef.current?.();
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [fetchTickets, userId]);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -424,248 +337,103 @@ function TicketsScreenContent() {
     setRefreshing(false);
   }
 
-  useEffect(() => {
-    if (!userId) return;
-    void load();
+  function closeForm() {
+    setComposing(false);
+    if (composeParam) router.setParams({ compose: undefined });
+  }
 
-    const channel = supabase
-      .channel(`tickets-${userId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'advising_ticket_pipeline',
-          filter: `student_id=eq.${userId}`,
-        },
-        (payload) => {
-          const newStatus = (payload.new as { status: string }).status;
-          setUpdateAlert(`Your request is now ${STATUS_LABEL[newStatus] ?? newStatus}.`);
-          setTimeout(() => setUpdateAlert(null), 4000);
-          fetchRef.current?.();
-        },
-      )
-      .subscribe();
+  function handleSubmitted(ticket: CreatedTicket, failedUploads: number) {
+    closeForm();
+    void fetchTickets();
+    const created = ticket.duplicate ? 'existing' : '1';
+    router.push(`/ticket/${ticket.id}?created=${created}${failedUploads ? `&uploadFailed=${failedUploads}` : ''}` as Href);
+  }
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [load, userId]);
-
-  const activeTickets = tickets.filter(t => ACTIVE_STATUSES.includes(t.status));
-  const currentTicket = activeTickets[0];
-
-  const categoryOptions = useMemo(() => (
-    Array.from(new Set(tickets.map(ticket => ticket.category).filter(Boolean))).sort()
-  ), [tickets]);
-
-  const visibleTickets = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
+  const activeTickets = tickets.filter(ticket => isActiveStatus(ticket.status));
+  const resolvedTickets = tickets.filter(ticket => ticket.status === 'resolved');
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
     return tickets.filter(ticket => {
-      const matchesStatus = filter === 'active'
-        ? ACTIVE_STATUSES.includes(ticket.status)
-        : filter === 'completed'
-          ? ticket.status === 'resolved'
-          : true;
-      const matchesCategory = categoryFilter === 'all' || ticket.category === categoryFilter;
-      const searchable = `${shortRef(ticket.id)} ${ticket.category} ${ticket.description}`.toLowerCase();
-      return matchesStatus && matchesCategory && (!normalizedQuery || searchable.includes(normalizedQuery));
+      const matchesStatus = filter === 'active' ? isActiveStatus(ticket.status) : filter === 'resolved' ? ticket.status === 'resolved' : true;
+      const haystack = `${requestReference(ticket)} ${labelOf(ticket.category)} ${ticket.description}`.toLowerCase();
+      return matchesStatus && (!needle || haystack.includes(needle));
     });
-  }, [categoryFilter, filter, query, tickets]);
-
-  const requestStatusOptions = useMemo(() => [
-    { value: 'active', label: 'Active requests' },
-    { value: 'completed', label: 'Completed' },
-    { value: 'all', label: 'All requests' },
-  ], []);
-  const requestCategoryOptions = useMemo(() => [
-    { value: 'all', label: 'All categories' },
-    ...categoryOptions.map(value => ({ value, label: formatCategory(value) })),
-  ], [categoryOptions]);
-  const openRequestOptions = openRequestFilter === 'status' ? requestStatusOptions : requestCategoryOptions;
-  const hasRequestFilters = Boolean(query || categoryFilter !== 'all' || filter !== 'active');
-
-  function chooseRequestFilter(value: string) {
-    if (openRequestFilter === 'status') setFilter(value as RequestFilter);
-    if (openRequestFilter === 'category') setCategoryFilter(value);
-    setOpenRequestFilter(null);
-  }
-
-  function resetRequestFilters() {
-    setFilter('active');
-    setQuery('');
-    setCategoryFilter('all');
-    setOpenRequestFilter(null);
-  }
-
-  async function handleSubmitted(ticketId: string | null) {
-    await fetchTickets();
-    setUpdateAlert('Request submitted successfully.');
-    if (ticketId) {
-      router.push(`/ticket/${ticketId}?created=1` as never);
-    }
-  }
-
-  if (view === 'new' && profile?.hasActiveCasAccess) {
-    return (
-      <NewTicketForm
-        onBack={() => setView('list')}
-        onSubmitted={handleSubmitted}
-        userId={userId}
-      />
-    );
-  }
+  }, [filter, labelOf, query, tickets]);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <AppBackdrop />
-      <ScrollView
+    <Screen>
+      <KeyboardScrollView
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-        contentContainerStyle={styles.scroll}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={screenStyles.scroll}>
         <RoleHeroHeader
-          label="Student services"
-          title="My Requests"
-          subtitle="Track your assistance queue and request history."
-          stackOnMobile
-          right={profile?.hasActiveCasAccess ? (
-            <ActionButton
-              label="New Request"
-              icon={{ ios: 'plus', android: 'add', web: 'add' }}
-              onPress={() => setView('new')}
-              accessibilityLabel="Create a new request"
-              style={styles.newRequestButton}
-            />
-          ) : <StatusBadge label="Read-only account" tone="warning" />}
+          title={composing ? 'New advising request' : 'My requests'}
+          subtitle={composing
+            ? 'Submit your concern to the CAS office. You can track it and talk with staff here without visiting in person.'
+            : 'Your advising concerns, with the current stage, messages and history of each.'}
+          right={!composing && canSubmit ? (
+            <ActionButton label="New request" icon={{ ios: 'plus', android: 'add', web: 'add' }} onPress={() => setComposing(true)} />
+          ) : !canSubmit ? (
+            <Text style={[styles.readOnly, { color: colors.warning }]}>Read-only account. New requests are disabled.</Text>
+          ) : undefined}
         />
+        {!composing ? <VisitCallCard /> : null}
 
-        {updateAlert ? (
-          <View style={styles.infoBanner}>
-            <Text style={[styles.infoBannerText, { color: colors.primary }]}>{updateAlert}</Text>
-          </View>
-        ) : null}
-
-        {loadError ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{loadError}</Text>
-          </View>
-        ) : null}
-
-        <SurfaceCard style={styles.filterCard}>
-          <View style={styles.searchFieldShell}>
-            <AcademicIcon name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} color={colors.textSecondary} size={18} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search reference, category, or description"
-              placeholderTextColor={colors.textTertiary}
-              accessibilityLabel="Search my requests"
-              style={[styles.searchInput, { color: colors.text }]}
-              returnKeyType="search"
-            />
-          </View>
-          <View style={styles.requestFilterToolbar}>
-            <RequestFilterSelect label="Status" value={filter} options={requestStatusOptions} expanded={openRequestFilter === 'status'} onPress={() => setOpenRequestFilter(value => value === 'status' ? null : 'status')} />
-            <RequestFilterSelect label="Category" value={categoryFilter} options={requestCategoryOptions} expanded={openRequestFilter === 'category'} onPress={() => setOpenRequestFilter(value => value === 'category' ? null : 'category')} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Reset request filters"
-              disabled={!hasRequestFilters}
-              onPress={resetRequestFilters}
-              style={({ pressed }) => [styles.requestResetButton, { borderColor: colors.border, backgroundColor: colors.backgroundElement }, !hasRequestFilters && styles.requestResetDisabled, pressed && styles.pressed]}>
-              <AcademicIcon name={{ ios: 'arrow.counterclockwise', android: 'restart_alt', web: 'restart_alt' }} color={colors.primary} size={16} animated={false} />
-              <Text style={[styles.requestResetText, { color: colors.primary }]}>Reset</Text>
-            </Pressable>
-          </View>
-          {openRequestFilter ? (
-            <View style={[styles.requestFilterMenu, { backgroundColor: colors.backgroundElement, borderColor: colors.border }]}>
-              <Text style={[styles.requestFilterMenuLabel, { color: colors.textSecondary }]}>Choose {openRequestFilter === 'status' ? 'status' : 'category'}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.requestFilterOptions}>
-                {openRequestOptions.map(option => {
-                  const selected = (openRequestFilter === 'status' && filter === option.value)
-                    || (openRequestFilter === 'category' && categoryFilter === option.value);
-                  return (
-                    <Pressable
-                      key={option.value}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected }}
-                      onPress={() => chooseRequestFilter(option.value)}
-                      style={({ pressed }) => [styles.requestFilterOption, { backgroundColor: selected ? colors.primary : colors.muted }, pressed && styles.pressed]}>
-                      <Text style={[styles.requestFilterOptionText, { color: selected ? '#FFFFFF' : colors.textSecondary }]}>{option.label}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          ) : null}
-        </SurfaceCard>
-
-        <BentoGrid style={styles.metricGrid}>
-          <BentoPanel size="compact" style={styles.metricPanel}>
-            <MetricCard
-              label="Active requests"
-              value={activeTickets.length}
-              tone="blue"
-              icon={{ ios: 'tray', android: 'inbox', web: 'inbox' }}
-            />
-          </BentoPanel>
-          <BentoPanel size="compact" style={styles.metricPanel}>
-            <MetricCard
-              label="Completed"
-              value={tickets.filter(ticket => ticket.status === 'resolved').length}
-              tone="success"
-              icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }}
-            />
-          </BentoPanel>
-          <BentoPanel size="compact" style={styles.metricPanel}>
-            <MetricCard
-              label="Total requests"
-              value={tickets.length}
-              tone="muted"
-              icon={{ ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' }}
-            />
-          </BentoPanel>
-        </BentoGrid>
-
-        <BentoGrid style={styles.currentTicketGrid}>
-          <BentoPanel size="wide" style={styles.fullWidthPanel}>
-            {currentTicket ? (
-              <CurrentTicketCard ticket={currentTicket} metrics={metrics} />
-            ) : (
-              <EmptyState
-                title="No current active ticket"
-                message="A queue position will appear here when you submit a request."
-                icon={{ ios: 'clock', android: 'schedule', web: 'schedule' }}
-              />
-            )}
-          </BentoPanel>
-        </BentoGrid>
-
-        {loading ? (
-          <ActivityIndicator color={colors.primary} style={styles.loader} />
-        ) : visibleTickets.length === 0 ? (
-          <EmptyState
-            title={query || categoryFilter !== 'all' ? 'No requests match these filters' : filter === 'active' ? 'No active requests' : 'No requests found'}
-            message={query || categoryFilter !== 'all'
-              ? 'Clear a filter or try a different search.'
-              : filter === 'active'
-              ? 'Submitted requests that are still being processed will appear here.'
-              : 'Try another filter or create a new request.'}
-            icon={{ ios: 'tray', android: 'inbox', web: 'inbox' }}
-          />
+        {composing && canSubmit ? (
+          <NewRequestForm onCancel={closeForm} onSubmitted={handleSubmitted} />
         ) : (
-          <View style={styles.requestList}>
-            {visibleTickets.map(ticket => (
-              <RequestListCard
-                key={ticket.id}
-                ticket={ticket}
-                onPress={() => router.push(`/ticket/${ticket.id}` as never)}
-              />
-            ))}
-          </View>
+          <>
+            {updateAlert ? <Notice tone="info" message={updateAlert} action={{ label: 'Dismiss', onPress: () => setUpdateAlert(null) }} /> : null}
+            {loadError ? <Notice tone="error" message={loadError} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
+
+            <View style={[styles.columns, wide && styles.columnsWide]}>
+              {/* Phones read the wait first; on desktop it sits beside the list. */}
+              {!wide && canSubmit ? <QueueEstimateCard /> : null}
+              <View style={[styles.listColumn, wide && styles.listColumnWide]}>
+                <View style={[styles.toolbar, compact && styles.toolbarCompact]}>
+                  <SearchField
+                    value={query}
+                    onChangeText={setQuery}
+                    placeholder="Search by REQ number, type or details"
+                    label="Search my requests"
+                    style={compact ? undefined : styles.search}
+                  />
+                  <FilterChips
+                    label="Request status"
+                    value={filter}
+                    onChange={setFilter}
+                    options={[
+                      { value: 'active', label: 'Open', count: loading ? undefined : activeTickets.length },
+                      { value: 'resolved', label: 'Resolved', count: loading ? undefined : resolvedTickets.length },
+                      { value: 'all', label: 'All', count: loading ? undefined : tickets.length },
+                    ]}
+                  />
+                </View>
+
+                {loading ? (
+                  <SurfaceCard style={styles.listCard}><SkeletonRows rows={3} label="Loading your requests" /></SurfaceCard>
+                ) : loadError && tickets.length === 0 ? null : visible.length === 0 ? (
+                  <EmptyState
+                    title={query ? 'No requests match your search' : filter === 'active' ? 'No open requests' : 'No requests here yet'}
+                    message={query ? 'Try a different REQ number or word, or clear the search.' : canSubmit ? 'Start a request when you need advising, a waiver review or schedule guidance.' : 'Requests you submitted earlier appear here.'}
+                    icon={{ ios: 'tray', android: 'inbox', web: 'inbox' }}
+                    action={query ? { label: 'Clear search', onPress: () => setQuery('') } : canSubmit ? { label: 'Start a request', onPress: () => setComposing(true) } : undefined}
+                  />
+                ) : (
+                  <ListCard>
+                    {visible.map(ticket => (
+                      <RequestRow key={ticket.id} ticket={ticket} label={labelOf(ticket.category)} onPress={() => router.push(`/ticket/${ticket.id}` as Href)} />
+                    ))}
+                  </ListCard>
+                )}
+              </View>
+              {wide && canSubmit ? <View style={styles.sideColumn}><QueueEstimateCard /></View> : null}
+            </View>
+          </>
         )}
-      </ScrollView>
-    </SafeAreaView>
+      </KeyboardScrollView>
+    </Screen>
   );
 }
 
@@ -678,181 +446,39 @@ export default function TicketsScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  scroll: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.five,
-    paddingBottom: 152,
-    gap: Spacing.three,
-  },
-  pressed: { opacity: 0.84, transform: [{ scale: 0.985 }] },
-  pageHeader: {
-    minHeight: 54,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-  },
-  pageTitle: { color: Academic.navy, fontSize: 26, fontWeight: '600', letterSpacing: -0.45 },
-  newRequestButton: { minWidth: 146, alignSelf: 'flex-start' },
-  formIntro: { fontSize: 14, lineHeight: 21, marginTop: -Spacing.two },
-  infoBanner: {
-    borderRadius: 14,
-    padding: 12,
-    backgroundColor: Academic.softBlue,
-  },
-  infoBannerText: { color: Academic.primary, fontSize: 13, fontWeight: '500' },
-  segmented: {
-    flexDirection: 'row',
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: Academic.muted,
-  },
-  metricGrid: { alignItems: 'stretch' },
-  metricPanel: { minWidth: 0 },
-  currentTicketGrid: { alignItems: 'stretch' },
-  fullWidthPanel: { flexBasis: '100%' },
-  requestList: { width: '100%', gap: Spacing.two },
-  requestPressable: { width: '100%', borderRadius: 16 },
-  segment: {
-    flex: 1,
-    minHeight: 36,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentActive: {
-    backgroundColor: Academic.card,
-    boxShadow: '0 8px 24px rgba(50, 82, 87, 0.11)',
-  },
-  segmentText: { color: Academic.textSecondary, fontSize: 14, fontWeight: '500' },
-  segmentTextActive: { color: Academic.navy },
-  currentTicketCard: {
-    minHeight: 164,
-    borderRadius: 16,
-    padding: Spacing.four,
-    overflow: 'hidden',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: Academic.primary,
-  },
-  currentText: { flex: 1, gap: 8 },
-  currentLabel: { color: '#FFFFFF', fontSize: 15, fontWeight: '500' },
-  currentRefRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  currentRef: { color: '#FFFFFF', fontSize: 40, lineHeight: 44, fontWeight: '600' },
-  currentCategoryPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-  },
-  currentCategoryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  currentStats: { flexDirection: 'row', gap: Spacing.four, marginTop: 2 },
-  currentStatLabel: { color: '#FFFFFF', opacity: 0.92, fontSize: 12, fontWeight: '400' },
-  currentStatValue: { color: '#FFFFFF', fontSize: 20, fontWeight: '600' },
-  currentClock: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    borderWidth: 7,
-    borderColor: 'rgba(255,255,255,0.2)',
-  },
-  requestCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  requestIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.muted,
-  },
-  requestIconDone: { backgroundColor: Academic.successBg },
-  requestCardBody: { flex: 1, gap: 3 },
-  requestMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  requestRef: { color: Academic.primary, fontSize: 13, fontWeight: '600' },
-  requestTitle: { color: Academic.navy, fontSize: 15, fontWeight: '600' },
-  requestDate: { color: Academic.textSecondary, fontSize: 13 },
-  filterCard: { gap: Spacing.two, padding: Spacing.three },
-  searchFieldShell: {
-    minHeight: 46,
-    borderRadius: 13,
-    paddingHorizontal: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    borderWidth: 1,
-    borderColor: Academic.border,
-    backgroundColor: Academic.muted,
-  },
-  searchInput: { flex: 1, minWidth: 0, fontSize: 14, paddingVertical: 9 },
-  requestFilterToolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: Spacing.two },
-  requestFilterSelect: { minWidth: 146, flexGrow: 1, gap: 4 },
-  requestFilterLabel: { fontSize: 11, fontWeight: '500', paddingHorizontal: 2 },
-  requestFilterControl: { minHeight: 38, borderRadius: 10, borderWidth: 1, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  requestFilterControlText: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '500' },
-  requestResetButton: { minHeight: 38, borderRadius: 10, borderWidth: 1, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  requestResetDisabled: { opacity: 0.42 },
-  requestResetText: { fontSize: 12, fontWeight: '500' },
-  requestFilterMenu: { borderWidth: 1, borderRadius: 12, padding: Spacing.two, gap: 7 },
-  requestFilterMenuLabel: { fontSize: 11, fontWeight: '500', paddingHorizontal: 2 },
-  requestFilterOptions: { gap: 7 },
-  requestFilterOption: { minHeight: 32, paddingHorizontal: 10, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  requestFilterOptionText: { fontSize: 11, fontWeight: '500' },
-  filterRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  filterLabel: { fontSize: 12, fontWeight: '500', marginRight: 2 },
-  filterChip: { minHeight: 32, paddingHorizontal: 11, borderRadius: 999, justifyContent: 'center' },
-  filterChipText: { fontSize: 12, fontWeight: '500' },
-  clearFilterButton: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 5 },
-  clearFilterText: { fontSize: 12, fontWeight: '500' },
-  loader: { marginTop: Spacing.four },
-  chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  choiceChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: Academic.card,
-    borderWidth: 1,
-    borderColor: Academic.border,
-  },
-  choiceChipActive: { backgroundColor: Academic.primary, borderColor: Academic.primary },
-  choiceChipText: { color: Academic.textSecondary, fontSize: 13, fontWeight: '500' },
-  choiceChipTextActive: { color: '#FFFFFF' },
-  textarea: {
-    minHeight: 150,
-    borderRadius: 16,
-    padding: 14,
-    fontSize: 15,
-    lineHeight: 21,
-    color: Academic.navy,
-    backgroundColor: Academic.card,
-    borderWidth: 1,
-    borderColor: Academic.border,
-  },
-  charCount: { color: Academic.textSecondary, fontSize: 12, textAlign: 'right' },
-  cancelButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  cancelButtonText: { fontSize: 14, fontWeight: '500' },
-  submitButton: {
-    height: 52,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Academic.primary,
-  },
-  submitButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  errorBox: {
-    borderRadius: 14,
-    padding: 12,
-    backgroundColor: Academic.errorBg,
-  },
-  errorText: { color: Academic.error, fontSize: 13, fontWeight: '500' },
+  readOnly: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '600', maxWidth: 260 },
+  columns: { gap: Spacing.four },
+  columnsWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  listColumn: { gap: Spacing.three, minWidth: 0 },
+  listColumnWide: { flex: 1 },
+  sideColumn: { width: 340, flexShrink: 0 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, flexWrap: 'wrap' },
+  toolbarCompact: { flexDirection: 'column', alignItems: 'stretch', flexWrap: 'nowrap' },
+  search: { flexGrow: 1, flexBasis: 260 },
+  listCard: { padding: 0 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, paddingHorizontal: 20, paddingVertical: 16 },
+  rowMain: { flex: 1, minWidth: 0, gap: 3 },
+  rowHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', columnGap: Spacing.three, rowGap: 6, flexWrap: 'wrap' },
+  rowTitle: { fontFamily: Fonts.display, fontSize: 19, lineHeight: 25, fontWeight: '600', letterSpacing: -0.3 },
+  rowMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  rowDescription: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 21, maxWidth: ReadableWidth },
+  rowUrgent: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '600' },
+  formLayout: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three, alignItems: 'flex-start' },
+  formCard: { flexGrow: 2, flexBasis: 480, gap: Spacing.three, padding: Spacing.four },
+  formAside: { flexGrow: 1, flexBasis: 260, gap: Spacing.three, padding: Spacing.four },
+  formStack: { gap: Spacing.three },
+  formPanelCompact: { gap: Spacing.three, padding: Spacing.three },
+  suggestRow: { flexDirection: 'row' },
+  suggestion: { borderWidth: 1, borderRadius: Radius.control, padding: 12, gap: 4 },
+  suggestionTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  suggestionText: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  inlineLink: { fontWeight: '600', textDecorationLine: 'underline' },
+  formActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: Spacing.two, flexWrap: 'wrap' },
+  formActionsCompact: { flexDirection: 'column-reverse', alignItems: 'stretch', flexWrap: 'nowrap' },
+  asideTitle: { fontFamily: Fonts.display, fontSize: 20, lineHeight: 26, fontWeight: '600', letterSpacing: -0.3 },
+  asideStep: { flexDirection: 'row', gap: 12 },
+  asideNumber: { fontFamily: Fonts.display, fontSize: 20, lineHeight: 22, fontWeight: '600', width: 18, fontVariant: ['lining-nums'] },
+  asideCopy: { flex: 1, gap: 2 },
+  asideStage: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },
+  asideText: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
 });

@@ -1,0 +1,10 @@
+# Never upload local credentials or build output; Vercel builds from source.
+.env
+.env.*
+!.env.example
+node_modules
+dist
+.expo
+
+# Firebase Android config: only native builds use it (through EAS), never the website.
+google-services.json

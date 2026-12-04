@@ -232,7 +232,8 @@ describe('administrator authority foundation (mocked Supabase, local HTTP only)'
     await expectDenied(await request(`/authorize/${action}`, { authority: 'primary', actor_id: primaryId }));
   });
 
-  const primaryTargetActions: AdminAction[] = ['approve_cas_access', 'change_role', 'change_identity', 'reactivate_account'];
+  // Permanent deletion is Admin1-only (specification section 15.1).
+  const primaryTargetActions: AdminAction[] = ['approve_cas_access', 'change_role', 'change_identity', 'reactivate_account', 'delete_account'];
   it.each(primaryTargetActions)('permits primary %s for an ordinary target', async action => {
     useContext(authorityContext('primary', studentId));
     expect((await request(`/authorize/${action}/${studentId}`)).status).toBe(200);
@@ -245,7 +246,7 @@ describe('administrator authority foundation (mocked Supabase, local HTTP only)'
     }));
   });
 
-  const ordinaryTargetActions: AdminAction[] = ['recover_account', 'archive_account', 'delete_account'];
+  const ordinaryTargetActions: AdminAction[] = ['recover_account', 'archive_account'];
   it.each(ordinaryTargetActions)('permits delegated %s for an ordinary account', async action => {
     useContext(authorityContext('delegated', studentId));
     expect((await request(`/authorize/${action}/${studentId}`)).status).toBe(200);

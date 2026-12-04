@@ -2,9 +2,17 @@ import { useLocalSearchParams } from 'expo-router';
 
 import TicketDetailScreen from '@/components/tickets/ticket-detail-screen';
 
+const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
 export default function TicketDetailRoute() {
-  const { id, created } = useLocalSearchParams<{ id?: string | string[]; created?: string | string[] }>();
-  const ticketId = Array.isArray(id) ? id[0] : id;
-  const showCreated = Array.isArray(created) ? created[0] === '1' : created === '1';
-  return <TicketDetailScreen ticketId={ticketId} showCreated={showCreated} />;
+  const params = useLocalSearchParams<{ id?: string | string[]; created?: string | string[]; uploadFailed?: string | string[] }>();
+  const created = first(params.created);
+  const uploadFailed = Number.parseInt(first(params.uploadFailed) ?? '', 10);
+  return (
+    <TicketDetailScreen
+      ticketId={first(params.id)}
+      created={created === '1' || created === 'existing' ? created : null}
+      uploadFailed={Number.isFinite(uploadFailed) && uploadFailed > 0 ? Math.min(uploadFailed, 10) : 0}
+    />
+  );
 }

@@ -3,7 +3,7 @@
     "name": "CAS-Assist",
     "slug": "CAS-Assist",
     "description": "AI-assisted academic information and helpdesk for the NEU College of Arts and Sciences.",
-    "version": "1.0.1",
+    "version": "1.1.5",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "casassist",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.daviddino.casassist",
-      "versionCode": 2,
+      "versionCode": 16,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#F3F6F4",
@@ -46,7 +46,7 @@
           "backgroundColor": "#F3F6F4",
           "android": {
             "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+            "imageWidth": 200
           }
         }
       ],
@@ -54,8 +54,23 @@
       "expo-web-browser",
       "expo-font",
       "expo-status-bar",
-      "expo-notifications",
-      "expo-sqlite"
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#0A7A72",
+          "defaultChannel": "cas-assist"
+        }
+      ],
+      "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CAS Assist opens your photos only when you choose a profile photo.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

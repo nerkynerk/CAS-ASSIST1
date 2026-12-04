@@ -1,6 +1,10 @@
 /**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://reactnativeunistyles.vercel.app), etc.
+ * CAS Assist design tokens.
+ *
+ * A white desk: a white sidebar and top bar around a white page, flat cards drawn with hairlines, and
+ * one blue for whatever is active or pressed. Depth is reserved for floating things (tooltips, the
+ * phone dock). The seal's sun yellow marks today and the person's own place. Lifecycle stages keep
+ * their hues (blue, green, orange, neutral) and always travel with a text label.
  */
 
 import '@/global.css';
@@ -8,111 +12,203 @@ import '@/global.css';
 import { Platform } from 'react-native';
 
 export const Palette = {
+  ink: '#0F2B37',
+  canvas: '#FFFFFF',
+  paper: '#FFFFFF',
+  blue: '#2B66E4',
+  rule: '#E6E7EA',
+  sage: '#C4D0C7',
+  sun: '#F6D24E',
+  amber: '#9A5B0B',
+  green: '#1D7548',
+  brick: '#B23A31',
+  slate: '#53656C',
+  // Legacy names kept for existing imports.
   mist: '#EEF4F1',
-  sage: '#C8DDD6',
-  aqua: '#0B7D77',
-  slate: '#173F3D',
+  aqua: '#0A7A72',
   mint: '#72DED5',
 } as const;
 
 export const Colors = {
   light: {
-    primary: Palette.aqua,
-    primaryPressed: '#096A65',
-    text: '#132523',
-    textTertiary: '#879590',
-    navy: Palette.slate,
-    background: '#F5F7F6',
-    backgroundElement: 'rgba(255,255,255,0.96)',
-    card: 'rgba(255,255,255,0.90)',
+    primary: Palette.blue,
+    primaryPressed: '#2254C4',
+    onPrimary: '#FFFFFF',
+    accent: '#2357C8',
+    accentSoft: 'rgba(43,102,228,0.09)',
+    text: '#17191E',
+    textSecondary: '#535A65',
+    textTertiary: '#656C77',
+    navy: '#121A24',
+    background: Palette.canvas,
+    /** Page canvas. Opaque so stacked screens never show through. */
+    page: Palette.canvas,
+    /** Sign-in pages over the campus photo: the page colour, slightly see-through. */
+    pageVeil: 'rgba(250,251,252,0.92)',
+    /** Tint over the campus photo itself. */
+    backdropVeil: 'rgba(214,220,226,0.5)',
+    backgroundElement: '#FFFFFF',
+    card: '#FFFFFF',
     surface: '#FFFFFF',
-    surfaceMuted: '#E8F0ED',
-    backgroundSelected: 'rgba(11,125,119,0.11)',
-    softBlue: 'rgba(11,125,119,0.10)',
-    muted: 'rgba(225,234,230,0.88)',
-    border: 'rgba(19,62,59,0.11)',
-    borderStrong: 'rgba(19,62,59,0.19)',
-    textSecondary: '#60706D',
-    success: '#167A4A',
-    successBg: '#E8F6EF',
-    warning: '#A85F08',
-    warningBg: '#FFF4DE',
-    error: '#C53B31',
-    errorBg: '#FCECEA',
+    /** Table headings, the figures strip and hovered rows. */
+    surfaceMuted: '#F7F8F9',
+    /** Text entry wells. */
+    field: '#FFFFFF',
+    sheet: '#FFFFFF',
+    /** Floating chrome: translucent over the page. */
+    chrome: 'rgba(255,255,255,0.92)',
+    elevation1: 'none',
+    elevation2: '0 2px 6px rgba(18,26,36,0.06), 0 18px 36px -16px rgba(18,26,36,0.26)',
+    focusRing: 'rgba(43,102,228,0.22)',
+    backgroundSelected: 'rgba(43,102,228,0.09)',
+    softBlue: 'rgba(18,26,36,0.06)',
+    muted: '#ECEEF1',
+    border: Palette.rule,
+    borderStrong: '#CDD1D8',
+    /** Navigation sidebar and phone dock. */
+    rail: '#FFFFFF',
+    railText: '#3A424E',
+    railMuted: '#656C77',
+    railHover: '#F3F4F6',
+    railRule: Palette.rule,
+    railActive: Palette.blue,
+    railActiveText: '#FFFFFF',
+    /** The brand panel beside the sign-in pages. */
+    inkPanel: Palette.ink,
+    onInk: '#FFFFFF',
+    /** Today, and the person's own place in line (seal sun). */
+    sun: Palette.sun,
+    onSun: '#14222A',
+    onSunMuted: '#3D3A1E',
+    /** Tinted panels that group related content. */
+    mint: '#DDF5E2',
+    sky: '#E4EDFD',
+    /** Filled status labels, always with dark text. */
+    pillSubmitted: '#B4CDFF',
+    pillEvaluation: '#A6EBB0',
+    pillAction: '#FFC691',
+    pillResolved: '#E3E6EA',
+    onPill: '#121A24',
+    success: Palette.green,
+    successBg: '#E3F2EA',
+    warning: '#8F5309',
+    warningBg: '#FDF2DF',
+    error: Palette.brick,
+    errorBg: '#FBE9E7',
+    // Lifecycle stages, validated for color-vision deficiency (blue, teal, orange, neutral).
+    statusSubmitted: '#2B6FD0',
+    statusEvaluation: '#0A9B88',
+    statusAction: '#D9661A',
+    statusResolved: '#A3B0B3',
   },
   dark: {
-    primary: '#5ED1C8',
-    primaryPressed: '#8AE2DA',
-    text: '#F2F7F5',
-    textTertiary: '#829691',
-    navy: '#F2F7F5',
-    background: '#0C1716',
-    backgroundElement: 'rgba(24,40,38,0.96)',
-    card: 'rgba(24,40,38,0.90)',
-    surface: '#182826',
-    surfaceMuted: 'rgba(126,157,151,0.14)',
-    backgroundSelected: 'rgba(94,209,200,0.16)',
-    softBlue: 'rgba(94,209,200,0.13)',
-    muted: 'rgba(126,157,151,0.14)',
-    border: 'rgba(211,237,231,0.11)',
-    borderStrong: 'rgba(211,237,231,0.20)',
-    textSecondary: '#A7B8B4',
-    success: '#62D99B',
-    successBg: 'rgba(98,217,155,0.14)',
-    warning: '#F4BF67',
-    warningBg: 'rgba(244,191,103,0.16)',
-    error: '#FF8B82',
-    errorBg: 'rgba(255,139,130,0.16)',
+    primary: '#8FB2FF',
+    primaryPressed: '#B0C9FF',
+    onPrimary: '#0A1733',
+    accent: '#8FB2FF',
+    accentSoft: 'rgba(143,178,255,0.14)',
+    text: '#ECEFF3',
+    textSecondary: '#AEB6C1',
+    textTertiary: '#959EAA',
+    navy: '#F1F4F8',
+    background: '#0F1318',
+    page: '#0F1318',
+    pageVeil: 'rgba(15,19,24,0.9)',
+    backdropVeil: 'rgba(5,8,12,0.6)',
+    backgroundElement: '#161B22',
+    card: '#161B22',
+    surface: '#1B212A',
+    surfaceMuted: '#12171D',
+    field: '#12171D',
+    sheet: '#1B212A',
+    chrome: 'rgba(15,19,24,0.92)',
+    elevation1: 'none',
+    elevation2: '0 2px 6px rgba(0,0,0,0.30), 0 18px 36px -16px rgba(0,0,0,0.70)',
+    focusRing: 'rgba(143,178,255,0.28)',
+    backgroundSelected: 'rgba(143,178,255,0.14)',
+    softBlue: 'rgba(236,239,243,0.08)',
+    muted: '#212934',
+    border: '#272F3A',
+    borderStrong: '#3B4552',
+    rail: '#0F1318',
+    railText: '#D3D9E1',
+    railMuted: '#98A1AD',
+    railHover: '#1A2029',
+    railRule: '#272F3A',
+    railActive: '#2F66DF',
+    railActiveText: '#FFFFFF',
+    inkPanel: '#10272F',
+    onInk: '#FFFFFF',
+    sun: '#E2BE3C',
+    onSun: '#17140A',
+    onSunMuted: '#3A3418',
+    mint: '#16301F',
+    sky: '#17263F',
+    pillSubmitted: '#8FB2F5',
+    pillEvaluation: '#82CF8F',
+    pillAction: '#EFA868',
+    pillResolved: '#A4ADB8',
+    onPill: '#0B1118',
+    success: '#6CD9A0',
+    successBg: 'rgba(108,217,160,0.14)',
+    warning: '#F2BE6A',
+    warningBg: 'rgba(242,190,106,0.15)',
+    error: '#FF8F86',
+    errorBg: 'rgba(255,143,134,0.15)',
+    statusSubmitted: '#4D93EE',
+    statusEvaluation: '#16B096',
+    statusAction: '#E47F3E',
+    statusResolved: '#5D6F72',
   },
 } as const;
 
+/** Static light values for module-level StyleSheets. Prefer theme colors in render. */
 export const BrandColors = {
-  primary: Palette.aqua,
-  navy: Palette.slate,
-  background: '#F5F7F6',
-  card: 'rgba(255,255,255,0.90)',
-  muted: 'rgba(225,234,230,0.88)',
-  textSecondary: '#60706D',
-  border: 'rgba(19,62,59,0.11)',
-  softBlue: 'rgba(11,125,119,0.10)',
+  primary: Colors.light.primary,
+  navy: Colors.light.navy,
+  accent: Colors.light.accent,
+  background: Colors.light.page,
+  card: Colors.light.card,
+  muted: Colors.light.muted,
+  textSecondary: Colors.light.textSecondary,
+  border: Colors.light.border,
+  softBlue: Colors.light.softBlue,
   mist: Palette.mist,
   sage: Palette.sage,
   aqua: Palette.aqua,
   slate: Palette.slate,
   mint: Palette.mint,
-  warningBg: '#FFF4DE',
-  warningText: '#A85F08',
-  successBg: '#E8F6EF',
-  success: '#167A4A',
-  errorBg: '#FCECEA',
-  error: '#C53B31',
+  warningBg: Colors.light.warningBg,
+  warningText: Colors.light.warning,
+  successBg: Colors.light.successBg,
+  success: Colors.light.success,
+  errorBg: Colors.light.errorBg,
+  error: Colors.light.error,
 } as const;
 
+export type ThemeColors = { [K in keyof typeof Colors.light]: string };
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
 export const Fonts = Platform.select({
   ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
     sans: 'system-ui',
-    display: 'system-ui',
-    serif: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
+    display: 'Georgia',
+    serif: 'Georgia',
     rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
     mono: 'ui-monospace',
   },
   default: {
     sans: 'sans-serif',
-    display: 'sans-serif',
-    serif: 'sans-serif',
-    rounded: 'normal',
+    display: 'serif',
+    serif: 'serif',
+    rounded: 'sans-serif',
     mono: 'monospace',
   },
   web: {
     sans: 'var(--font-sans)',
-    display: 'var(--font-sans)',
-    serif: 'var(--font-sans)',
-    rounded: 'var(--font-rounded)',
+    display: 'var(--font-display)',
+    serif: 'var(--font-display)',
+    rounded: 'var(--font-sans)',
     mono: 'var(--font-mono)',
   },
 });
@@ -127,29 +223,51 @@ export const Spacing = {
   six: 64,
 } as const;
 
+/** Modular scale for UI text; display sizes for titles, figures and room plates. */
 export const TypeScale = {
-  caption: 12,
-  body: 14,
-  control: 15,
+  caption: 13,
+  small: 14,
+  body: 15,
+  control: 16,
   section: 18,
+  lead: 20,
   title: 26,
-  display: 32,
+  display: 34,
+  hero: 44,
+  /** Desktop page titles. */
+  headline: 36,
 } as const;
+
+/**
+ * Motion. `press` answers a pointer; `reveal` is for things that open, close or arrive; `move` is for
+ * something that travels on screen, such as a stage changing or a place in line moving up.
+ * global.css holds the same curves for plain CSS. With reduced motion the fades stay and the movement goes.
+ */
+export const Motion = {
+  press: 160,
+  reveal: 200,
+  move: 320,
+  easeOut: 'cubic-bezier(0.23, 1, 0.32, 1)',
+  easeInOut: 'cubic-bezier(0.77, 0, 0.175, 1)',
+} as const;
+
+/** Longest comfortable line of running text. */
+export const ReadableWidth = 640;
 
 export const Shadows = {
   card: {
-    shadowColor: '#123936',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowColor: '#0E2A33',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 1,
   },
   elevated: {
-    shadowColor: '#123936',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.07,
-    shadowRadius: 12,
-    elevation: 4,
+    shadowColor: '#0E2A33',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+    elevation: 6,
   },
 } as const;
 
@@ -157,16 +275,28 @@ export const Layout = {
   compactBreakpoint: 720,
   wideBreakpoint: 980,
   contentPadding: Spacing.three,
-  contentPaddingWide: Spacing.four,
+  contentPaddingWide: Spacing.five,
   minTouchTarget: 44,
 } as const;
 
+/** Radius grows with hierarchy: chips < controls < tiles < cards. Status labels and the figures strip are pills. */
 export const Radius = {
-  control: 10,
-  card: 14,
-  panel: 18,
+  chip: 6,
+  control: 8,
+  tile: 10,
+  card: 12,
+  panel: 16,
   pill: 999,
 } as const;
 
+/** The one selection highlight shape used by every dock and rail (phone app, phone web, desktop rail). */
+export const NAV_PILL = { width: 56, height: 32, borderRadius: 10 } as const;
+
+/** The one tab-change transition: a short cross-fade, the same on Android, iOS and web. */
+export const TabTransition = {
+  animation: 'fade',
+  transitionSpec: { animation: 'timing', config: { duration: 180 } },
+} as const;
+
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
-export const MaxContentWidth = 1440;
+export const MaxContentWidth = 1360;

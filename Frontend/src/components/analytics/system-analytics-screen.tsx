@@ -1,32 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import RoleGuard from '@/components/role-guard';
-import { BentoGrid, BentoPanel } from '@/components/dashboard/dashboard-primitives';
 import {
-  Academic,
-  AcademicIcon,
-  AppBackdrop,
-  EmptyState,
+  ActionButton,
+  FilterChips,
+  Notice,
+  RoleHeroHeader,
   SectionHeader,
+  StatStrip,
   StatusBadge,
   SurfaceCard,
+  heading,
+  ticketStatusColor,
   type StatusTone,
 } from '@/components/ui/academic-ui';
-import { Layout, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Screen, screenStyles } from '@/components/ui/screen';
+import { SkeletonBlock, SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
 import { useAppTheme } from '@/context/theme';
-import { apiGet } from '@/lib/api';
+import { describeError } from '@/lib/errors';
+import { fetchOfficeSummary } from '@/lib/queue';
 import { supabase } from '@/lib/supabase';
+import { STATUS_LABEL, TICKET_STATUSES, type TicketStatus } from '@/lib/tickets';
 
 type CountGroup = Record<string, number>;
 
@@ -56,11 +52,32 @@ interface UsageItem {
   recent: number;
   status: string;
   tone: StatusTone;
-  icon: Parameters<typeof AcademicIcon>[0]['name'];
 }
 
-const WINDOWS = [7, 30, 90] as const;
+const WINDOWS = ['7', '30', '90'] as const;
+type WindowDays = (typeof WINDOWS)[number];
 const API_BASE = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
+
+/** Where each lifecycle stage is in the snapshot. */
+const STAGE_KEY: Record<TicketStatus, string> = {
+  submitted: 'submitted',
+  under_evaluation: 'underEvaluation',
+  action_required: 'actionRequired',
+  resolved: 'resolved',
+};
+
+const ACCOUNT_ROLES = [
+  ['student', 'Students'],
+  ['faculty', 'Faculty'],
+  ['staff', 'CAS staff'],
+  ['superAdmin', 'Administrators'],
+] as const;
+
+const SERVICE_STATUS: Record<ServiceHealth['state'], { label: string; tone: StatusTone }> = {
+  operational: { label: 'Operational', tone: 'success' },
+  unavailable: { label: 'Unavailable', tone: 'error' },
+  not_configured: { label: 'Not configured', tone: 'muted' },
+};
 
 function number(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value);
@@ -91,7 +108,7 @@ async function checkApi(): Promise<ServiceHealth> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetch(`${API_BASE}/health`, { signal: controller.signal });
+    const response = await fetch(`${API_BASE}/api/health`, { signal: controller.signal });
     return {
       state: response.ok ? 'operational' : 'unavailable',
       latencyMs: Date.now() - started,
@@ -103,146 +120,97 @@ async function checkApi(): Promise<ServiceHealth> {
   }
 }
 
-function OverviewMetric({
-  label,
-  value,
-  detail,
-  icon,
-  wide,
-}: {
-  label: string;
-  value: string;
-  detail: string;
-  icon: Parameters<typeof AcademicIcon>[0]['name'];
-  wide: boolean;
-}) {
+/** One labelled bar. The value is always written out, so the bar only adds the comparison. */
+function Bar({ value, maximum, color }: { value: number; maximum: number; color: string }) {
   const { colors } = useAppTheme();
+  const width = maximum > 0 && value > 0 ? Math.max(1, Math.min(100, (value / maximum) * 100)) : 0;
   return (
-    <SurfaceCard style={[styles.overviewMetric, wide && styles.overviewMetricWide]}>
-      <View style={[styles.metricIcon, { backgroundColor: colors.softBlue }]}>
-        <AcademicIcon name={icon} color={colors.primary} size={21} />
-      </View>
-      <Text selectable style={[styles.metricValue, { color: colors.text }]}>{value}</Text>
-      <Text style={[styles.metricLabel, { color: colors.text }]}>{label}</Text>
-      <Text style={[styles.metricDetail, { color: colors.textSecondary }]}>{detail}</Text>
-    </SurfaceCard>
+    <View aria-hidden style={[styles.track, { backgroundColor: colors.muted }]}>
+      <View style={[styles.bar, { backgroundColor: color, width: `${width}%` }]} />
+    </View>
   );
 }
 
 function DistributionRow({ label, value, total, color }: { label: string; value: number; total: number; color: string }) {
   const { colors } = useAppTheme();
-  const width = total > 0 ? Math.max(3, Math.min(100, (value / total) * 100)) : 0;
   return (
-    <View style={styles.distributionRow}>
-      <View style={styles.distributionHeader}>
-        <Text style={[styles.distributionLabel, { color: colors.textSecondary }]}>{label}</Text>
-        <Text selectable style={[styles.distributionValue, { color: colors.text }]}>{compact(value)}</Text>
+    <View style={styles.distribution}>
+      <View style={styles.distributionHead}>
+        <Text style={[styles.distributionLabel, { color: colors.text }]}>{label}</Text>
+        <Text style={[styles.distributionValue, { color: colors.navy }]}>
+          {compact(value)}
+          {total > 0 ? <Text style={[styles.distributionShare, { color: colors.textSecondary }]}>{`  ${percentage((value / total) * 100)}`}</Text> : null}
+        </Text>
       </View>
-      <View style={[styles.barTrack, { backgroundColor: colors.muted }]}>
-        <View style={[styles.barFill, { backgroundColor: color, width: `${width}%` }]} />
+      <Bar value={value} maximum={total} color={color} />
+    </View>
+  );
+}
+
+function ActivityRow({ item, maximum, stacked }: { item: UsageItem; maximum: number; stacked: boolean }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={[styles.activity, !stacked && styles.activityWide, { borderTopColor: colors.border }]}>
+      <View style={stacked ? null : styles.activityName}>
+        <Text style={[styles.activityLabel, { color: colors.navy }]}>{item.label}</Text>
+        <Text style={[styles.activityNote, { color: colors.textSecondary }]}>{item.description}</Text>
+      </View>
+      <View style={[styles.activityBar, !stacked && styles.activityBarWide]}>
+        <View style={styles.activityTrack}><Bar value={item.recent} maximum={maximum} color={colors.accent} /></View>
+        <Text style={[styles.activityValue, { color: colors.navy }]}>{compact(item.recent)}</Text>
+      </View>
+      <View style={stacked ? styles.activityFoot : styles.activityEnd}>
+        <Text style={[styles.activityTotal, { color: colors.text }]}>
+          {stacked ? `${compact(item.total)} in all` : compact(item.total)}
+        </Text>
+        <View style={stacked ? null : styles.activityStatus}><StatusBadge label={item.status} tone={item.tone} /></View>
       </View>
     </View>
   );
 }
 
-interface QueueAnalytics {
-  activeLoad: number;
-  arrivalsPerHour: number;
-  resolvedCount: number;
-  mostLikelyMinutes: number | null;
-  expectedTriangularMinutes: number | null;
-  estimateSource: string;
-  calculatedAt: string;
-}
-
-function AggregateBar({ item, maximum }: { item: UsageItem; maximum: number }) {
-  const { colors } = useAppTheme();
-  const value = item.recent;
-  const width = maximum > 0 ? Math.max(3, Math.min(100, (value / maximum) * 100)) : 0;
-
-  return (
-    <View style={styles.aggregateRow}>
-      <View style={styles.aggregateHeader}>
-        <View style={styles.aggregateLabelGroup}>
-          <View style={[styles.aggregateIcon, { backgroundColor: colors.softBlue }]}>
-            <AcademicIcon name={item.icon} color={colors.primary} size={17} />
-          </View>
-          <View style={styles.aggregateCopy}>
-            <Text style={[styles.aggregateLabel, { color: colors.text }]}>{item.label}</Text>
-            <Text style={[styles.aggregateDescription, { color: colors.textSecondary }]} numberOfLines={1}>{item.description}</Text>
-          </View>
-        </View>
-        <Text selectable style={[styles.aggregateValue, { color: colors.text }]}>{compact(value)}</Text>
-      </View>
-      <View style={[styles.aggregateTrack, { backgroundColor: colors.muted }]}>
-        <View style={[styles.aggregateFill, { backgroundColor: colors.primary, width: `${width}%` }]} />
-      </View>
-    </View>
-  );
-}
-
-function ActivityTableRow({ item, windowDays, compactLayout }: { item: UsageItem; windowDays: number; compactLayout: boolean }) {
+function Fact({ label, value, first = false }: { label: string; value: string; first?: boolean }) {
   const { colors } = useAppTheme();
   return (
-    <View style={[styles.activityRow, compactLayout && styles.activityRowCompact, { borderTopColor: colors.border }]}>
-      <View style={[styles.activityService, compactLayout && styles.activityServiceCompact]}>
-        <View style={[styles.activityIcon, { backgroundColor: colors.softBlue }]}>
-          <AcademicIcon name={item.icon} color={colors.primary} size={17} />
-        </View>
-        <View style={styles.activityCopy}>
-          <Text style={[styles.activityTitle, { color: colors.text }]}>{item.label}</Text>
-          <Text style={[styles.activityDescription, { color: colors.textSecondary }]} numberOfLines={1}>{item.description}</Text>
-        </View>
-      </View>
-      <View style={[styles.activityDetails, compactLayout && styles.activityDetailsCompact]}>
-        <View style={styles.activityMetric}>
-          <Text selectable style={[styles.activityMetricValue, { color: colors.text }]}>{compact(item.recent)}</Text>
-          <Text style={[styles.activityMetricLabel, { color: colors.textSecondary }]}>{windowDays}-day activity</Text>
-        </View>
-        <View style={styles.activityMetric}>
-          <Text selectable style={[styles.activityMetricValue, { color: colors.text }]}>{compact(item.total)}</Text>
-          <Text style={[styles.activityMetricLabel, { color: colors.textSecondary }]}>All time</Text>
-        </View>
-        <View style={styles.activityStatus}>
-          <StatusBadge label={item.status} tone={item.tone} />
-        </View>
-      </View>
+    <View style={[styles.fact, !first && { borderTopWidth: 1, borderTopColor: colors.border }]}>
+      <Text style={[styles.factLabel, { color: colors.textSecondary }]}>{label}</Text>
+      <Text style={[styles.factValue, { color: colors.navy }]}>{value}</Text>
     </View>
   );
 }
 
 function SystemAnalyticsContent() {
-  const { width: viewportWidth } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
-  const [windowDays, setWindowDays] = useState<(typeof WINDOWS)[number]>(30);
+  const [windowDays, setWindowDays] = useState<WindowDays>('30');
   const [snapshot, setSnapshot] = useState<AnalyticsSnapshot | null>(null);
   const [service, setService] = useState<ServiceHealth>({ state: 'not_configured', latencyMs: null });
-  const [queueAnalytics, setQueueAnalytics] = useState<QueueAnalytics | null>(null);
+  const [openRequests, setOpenRequests] = useState<number | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queryLatency, setQueryLatency] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const wide = viewportWidth >= 760;
-  const compactTable = viewportWidth < Layout.compactBreakpoint;
+  const wide = width >= Layout.wideBreakpoint;
+  const stacked = width < 860;
 
   const fetchAnalytics = useCallback(async () => {
     setError(null);
     const started = Date.now();
-    const queueResult = apiGet<QueueAnalytics>(`/api/queue/analytics?windowHours=${windowDays * 24}`)
-      .then(data => ({ data, error: null as string | null }))
-      .catch(() => ({ data: null, error: 'Queue analytics are unavailable from the Operations API.' }));
+    const queueResult = fetchOfficeSummary(Number(windowDays))
+      .then(({ counts }) => ({ open: counts.submitted + counts.underEvaluation + counts.actionRequired, error: null as string | null }))
+      .catch(() => ({ open: null, error: 'Open requests are unavailable from the Operations API.' }));
     const [analyticsResult, healthResult, resolvedQueue] = await Promise.all([
-      supabase.rpc('get_system_analytics', { p_window_days: windowDays }),
+      supabase.rpc('get_system_analytics', { p_window_days: Number(windowDays) }),
       checkApi(),
       queueResult,
     ]);
     setQueryLatency(Date.now() - started);
     setService(healthResult);
-    setQueueAnalytics(resolvedQueue.data);
+    setOpenRequests(resolvedQueue.open);
     setQueueError(resolvedQueue.error);
     if (analyticsResult.error) {
-      setError(analyticsResult.error.message);
+      setError(describeError(analyticsResult.error, 'System analytics could not be loaded. Try again.'));
       return;
     }
     setSnapshot(analyticsResult.data as AnalyticsSnapshot);
@@ -263,339 +231,165 @@ function SystemAnalyticsContent() {
     if (!snapshot) return [];
     return [
       {
-        label: 'Advising Requests',
-        description: `${compact(number(snapshot.advising.resolved))} resolved · ${compact(number(snapshot.advising.actionRequired))} need action`,
+        label: 'Advising requests',
+        description: `${compact(number(snapshot.advising.resolved))} resolved, ${compact(number(snapshot.advising.actionRequired))} waiting on students`,
         total: number(snapshot.advising.total),
         recent: number(snapshot.advising.newInWindow),
         status: number(snapshot.advising.actionRequired) > 0 ? 'Needs attention' : 'Healthy',
         tone: number(snapshot.advising.actionRequired) > 0 ? 'warning' : 'success',
-        icon: { ios: 'person.2.wave.2', android: 'groups', web: 'groups' },
       },
       {
-        label: 'Document Requests',
-        description: `${compact(number(snapshot.documents.pending))} processing · ${compact(number(snapshot.documents.ready))} ready`,
+        label: 'Document requests',
+        description: `${compact(number(snapshot.documents.pending))} processing, ${compact(number(snapshot.documents.ready))} ready`,
         total: number(snapshot.documents.total),
         recent: number(snapshot.documents.newInWindow),
         status: number(snapshot.documents.pending) > 0 ? 'Active queue' : 'Healthy',
         tone: number(snapshot.documents.pending) > 0 ? 'blue' : 'success',
-        icon: { ios: 'doc.text', android: 'description', web: 'description' },
       },
       {
         label: 'Announcements',
-        description: `${compact(number(snapshot.announcements.published))} published · ${compact(number(snapshot.announcements.draft))} drafts`,
+        description: `${compact(number(snapshot.announcements.published))} published, ${compact(number(snapshot.announcements.draft))} drafts`,
         total: number(snapshot.announcements.total),
         recent: number(snapshot.announcements.newInWindow),
         status: 'Available',
         tone: 'success',
-        icon: { ios: 'megaphone', android: 'campaign', web: 'campaign' },
       },
       {
-        label: 'Room Changes',
-        description: `${compact(number(snapshot.roomChanges.activeNow))} active · ${compact(number(snapshot.roomChanges.acknowledgements))} acknowledgements`,
+        label: 'Room changes',
+        description: `${compact(number(snapshot.roomChanges.activeNow))} active, ${compact(number(snapshot.roomChanges.acknowledgements))} acknowledgements`,
         total: number(snapshot.roomChanges.total),
         recent: number(snapshot.roomChanges.newInWindow),
         status: number(snapshot.roomChanges.activeNow) > 0 ? 'Live updates' : 'Healthy',
         tone: 'blue',
-        icon: { ios: 'location', android: 'location_on', web: 'location_on' },
       },
       {
-        label: 'AI Helpdesk',
-        description: `${percentage(number(snapshot.aiHelpdesk.resolutionRate))} resolved · ${compact(number(snapshot.aiHelpdesk.escalated))} escalated`,
+        label: 'AI helpdesk',
+        description: `${percentage(number(snapshot.aiHelpdesk.resolutionRate))} resolved, ${compact(number(snapshot.aiHelpdesk.escalated))} escalated`,
         total: number(snapshot.aiHelpdesk.total),
         recent: number(snapshot.aiHelpdesk.newInWindow),
         status: number(snapshot.aiHelpdesk.lowConfidence) > 0 ? 'Review suggested' : 'Healthy',
         tone: number(snapshot.aiHelpdesk.lowConfidence) > 0 ? 'warning' : 'success',
-        icon: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
       },
       {
-        label: 'Push Notifications',
-        description: `${compact(number(snapshot.notifications.enabledDevices))} enabled devices · ${percentage(number(snapshot.notifications.successRate))} delivered`,
+        label: 'Push notifications',
+        description: `${compact(number(snapshot.notifications.enabledDevices))} enabled devices, ${percentage(number(snapshot.notifications.successRate))} delivered`,
         total: number(snapshot.notifications.deliveries),
         recent: number(snapshot.notifications.newInWindow),
         status: number(snapshot.notifications.failed) > 0 ? 'Delivery issues' : 'Healthy',
         tone: number(snapshot.notifications.failed) > 0 ? 'error' : 'success',
-        icon: { ios: 'bell', android: 'notifications', web: 'notifications' },
       },
     ];
   }, [snapshot]);
 
-  const recentActivityTotal = featureUsage.reduce((sum, item) => sum + item.recent, 0);
   const largestRecentActivity = featureUsage.reduce((largest, item) => Math.max(largest, item.recent), 0);
-
-  const serviceLabel = service.state === 'operational'
-    ? 'Operations API operational'
-    : service.state === 'not_configured'
-      ? 'Operations API not configured'
-      : 'Operations API unavailable';
-  const serviceTone: StatusTone = service.state === 'operational' ? 'success' : service.state === 'not_configured' ? 'muted' : 'error';
+  const serviceStatus = SERVICE_STATUS[service.state];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <AppBackdrop />
+    <Screen>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-        contentContainerStyle={styles.scroll}>
-        <View style={styles.content}>
-          <SurfaceCard style={styles.reportHeader}>
-            <View style={styles.reportHeading}>
-              <View style={styles.reportEyebrow}>
-                <View style={[styles.reportEyebrowDot, { backgroundColor: colors.primary }]} />
-                <Text style={[styles.reportEyebrowText, { color: colors.primary }]}>REPORTING WORKSPACE</Text>
-              </View>
-              <Text style={[styles.reportTitle, { color: colors.text }]}>System analytics</Text>
-              <Text style={[styles.reportSubtitle, { color: colors.textSecondary }]}>A focused view of service activity, operational health, and academic platform coverage.</Text>
-            </View>
-            <View style={[styles.reportContext, { backgroundColor: colors.softBlue }]}>
-              <AcademicIcon name={{ ios: 'chart.bar.xaxis', android: 'analytics', web: 'analytics' }} color={colors.primary} size={22} />
-              <Text style={[styles.reportContextTitle, { color: colors.text }]}>Super Admin view</Text>
-              <Text style={[styles.reportContextCaption, { color: colors.textSecondary }]}>Authorized aggregate data</Text>
-            </View>
-          </SurfaceCard>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={screenStyles.scroll}>
+        <RoleHeroHeader
+          title="System analytics"
+          subtitle="Service activity, system health and coverage across CAS Assist."
+          right={<ActionButton label="Refresh" variant="secondary" icon={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} accessibilityLabel="Refresh analytics" onPress={onRefresh} loading={refreshing} />}
+        />
 
-          <SurfaceCard style={styles.toolbarCard}>
-            <View style={styles.toolbarCopy}>
-              <Text style={[styles.toolbarLabel, { color: colors.text }]}>Reporting period</Text>
-              <Text style={[styles.toolbarHint, { color: colors.textSecondary }]}>Choose a supported snapshot window</Text>
-            </View>
-            <View style={styles.toolbarControls}>
-              <View style={styles.windowRail}>
-                {WINDOWS.map(days => {
-                  const selected = windowDays === days;
-                  return (
-                    <Pressable
-                      key={days}
-                      onPress={() => setWindowDays(days)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Show analytics for the last ${days} days`}
-                      accessibilityState={{ selected }}
-                      style={({ pressed }) => [styles.windowButton, { backgroundColor: selected ? colors.primary : colors.muted }, pressed && styles.pressed]}>
-                      <Text style={[styles.windowText, { color: selected ? '#FFFFFF' : colors.textSecondary }]}>{days} days</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Pressable
-                onPress={onRefresh}
-                disabled={refreshing}
-                accessibilityRole="button"
-                accessibilityLabel="Refresh analytics"
-                accessibilityState={{ disabled: refreshing, busy: refreshing }}
-                style={({ pressed }) => [styles.refreshButton, { borderColor: colors.border, backgroundColor: colors.surface }, pressed && styles.pressed, refreshing && styles.refreshDisabled]}>
-                <AcademicIcon name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} color={colors.primary} size={17} />
-                <Text style={[styles.refreshText, { color: colors.primary }]}>Refresh</Text>
-              </Pressable>
-            </View>
-            {snapshot ? (
-              <Text selectable style={[styles.updatedText, { color: colors.textSecondary }]}>
-                Updated {new Date(snapshot.generatedAt).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}
-              </Text>
-            ) : null}
-          </SurfaceCard>
-
-          {loading ? (
-            <View style={styles.loadingState}>
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Preparing the system snapshot…</Text>
-            </View>
-          ) : error || !snapshot ? (
-            <EmptyState
-              title="Analytics unavailable"
-              message={error ?? 'The system snapshot could not be loaded. Pull down to retry.'}
-              icon={{ ios: 'exclamationmark.triangle', android: 'priority_high', web: 'priority_high' }}
-            />
-          ) : (
-            <>
-              <SectionHeader title="Current State" />
-              <SurfaceCard style={styles.healthCard} accent={service.state === 'unavailable' ? 'error' : 'success'}>
-                <View style={styles.healthHeader}>
-                  <View style={[styles.healthIcon, { backgroundColor: service.state === 'unavailable' ? Academic.errorBg : Academic.successBg }]}>
-                    <AcademicIcon
-                      name={{ ios: 'waveform.path.ecg', android: 'verified_user', web: 'verified_user' }}
-                      color={service.state === 'unavailable' ? Academic.error : Academic.success}
-                      size={24}
-                    />
-                  </View>
-                  <View style={styles.healthCopy}>
-                    <Text style={[styles.healthTitle, { color: colors.text }]}>System services</Text>
-                    <Text style={[styles.healthSubtitle, { color: colors.textSecondary }]}>Supabase reporting is access-controlled; Operations API status is checked separately.</Text>
-                  </View>
-                  <StatusBadge label={serviceLabel} tone={serviceTone} />
-                </View>
-                <View style={[styles.healthDetails, { borderTopColor: colors.border }]}>
-                  <View style={styles.healthDetail}>
-                    <Text style={[styles.healthDetailLabel, { color: colors.textSecondary }]}>Analytics query</Text>
-                    <Text selectable style={[styles.healthDetailValue, { color: colors.text }]}>{queryLatency ?? 0} ms</Text>
-                  </View>
-                  <View style={styles.healthDetail}>
-                    <Text style={[styles.healthDetailLabel, { color: colors.textSecondary }]}>Operations API response</Text>
-                    <Text selectable style={[styles.healthDetailValue, { color: colors.text }]}>{service.latencyMs === null ? '—' : `${service.latencyMs} ms`}</Text>
-                  </View>
-                  <View style={styles.healthDetail}>
-                    <Text style={[styles.healthDetailLabel, { color: colors.textSecondary }]}>Pending verification</Text>
-                    <Text selectable style={[styles.healthDetailValue, { color: colors.text }]}>{compact(number(snapshot.users.pendingVerification))}</Text>
-                  </View>
-                  <View style={styles.healthDetail}>
-                    <Text style={[styles.healthDetailLabel, { color: colors.textSecondary }]}>Queue active load</Text>
-                    <Text selectable style={[styles.healthDetailValue, { color: colors.text }]}>{queueAnalytics ? compact(number(queueAnalytics.activeLoad)) : '—'}</Text>
-                  </View>
-                </View>
-              </SurfaceCard>
-              {queueError ? <Text style={[styles.optionalNote, { color: colors.textSecondary }]}>{queueError} The core Supabase system analytics report remains available.</Text> : null}
-
-              <View style={[styles.metricGrid, wide && styles.metricGridWide]}>
-                <OverviewMetric
-                  wide={wide}
-                  label="Active Accounts"
-                  value={compact(number(snapshot.users.active))}
-                  detail={`+${compact(number(snapshot.users.newInWindow))} in ${windowDays} days`}
-                  icon={{ ios: 'person.2', android: 'groups', web: 'groups' }}
-                />
-                <OverviewMetric
-                  wide={wide}
-                  label="Advising Resolution"
-                  value={percentage(number(snapshot.advising.resolutionRate))}
-                  detail={`Average ${duration(number(snapshot.advising.averageResolutionMinutes))}`}
-                  icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }}
-                />
-                <OverviewMetric
-                  wide={wide}
-                  label="Document Completion"
-                  value={percentage(number(snapshot.documents.completionRate))}
-                  detail={`${compact(number(snapshot.documents.pending))} currently processing`}
-                  icon={{ ios: 'checkmark.circle', android: 'description', web: 'description' }}
-                />
-                <OverviewMetric
-                  wide={wide}
-                  label="AI Resolution"
-                  value={percentage(number(snapshot.aiHelpdesk.resolutionRate))}
-                  detail={`${percentage(number(snapshot.aiHelpdesk.averageConfidence))} average confidence`}
-                  icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }}
-                />
-              </View>
-
-              <BentoGrid style={styles.primaryReportGrid}>
-                <BentoPanel size="wide" style={wide ? [styles.column, styles.activityPanelWide] : styles.column}>
-                  <SectionHeader title="Activity by service" badge={`${windowDays}-day window`} />
-                  <SurfaceCard style={styles.aggregatePanel}>
-                    <View style={styles.aggregatePanelIntro}>
-                      <View style={styles.aggregatePanelCopy}>
-                        <Text style={[styles.aggregatePanelTitle, { color: colors.text }]}>Recent activity volume</Text>
-                        <Text style={[styles.aggregatePanelDescription, { color: colors.textSecondary }]}>Real counts returned by the authorized system analytics snapshot.</Text>
-                      </View>
-                      <View style={styles.aggregatePanelTotal}>
-                        <Text selectable style={[styles.aggregatePanelTotalValue, { color: colors.text }]}>{compact(recentActivityTotal)}</Text>
-                        <Text style={[styles.aggregatePanelTotalLabel, { color: colors.textSecondary }]}>events</Text>
-                      </View>
-                    </View>
-                    <View style={styles.aggregateBars}>
-                      {featureUsage.map(item => <AggregateBar key={item.label} item={item} maximum={largestRecentActivity} />)}
-                    </View>
-                  </SurfaceCard>
-                </BentoPanel>
-                <BentoPanel size="compact" style={wide ? [styles.column, styles.signalPanelWide] : [styles.column, styles.signalPanelStacked]}>
-                  <SectionHeader title="Operational signals" />
-                  <SurfaceCard style={[styles.signalPanel, wide && styles.signalCardWide]}>
-                    <View style={[styles.signalRow, styles.signalFirstRow]}>
-                      <View style={[styles.signalIcon, { backgroundColor: colors.softBlue }]}><AcademicIcon name={{ ios: 'person.2', android: 'groups', web: 'groups' }} color={colors.primary} size={18} /></View>
-                      <View style={styles.signalCopy}><Text style={[styles.signalLabel, { color: colors.textSecondary }]}>Active accounts</Text><Text selectable style={[styles.signalValue, { color: colors.text }]}>{compact(number(snapshot.users.active))}</Text></View>
-                    </View>
-                    <View style={[styles.signalRow, { borderTopColor: colors.border }]}>
-                      <View style={[styles.signalIcon, { backgroundColor: colors.warningBg }]}><AcademicIcon name={{ ios: 'checkmark.shield', android: 'verified_user', web: 'verified_user' }} color={colors.warning} size={18} /></View>
-                      <View style={styles.signalCopy}><Text style={[styles.signalLabel, { color: colors.textSecondary }]}>Pending verification</Text><Text selectable style={[styles.signalValue, { color: colors.text }]}>{compact(number(snapshot.users.pendingVerification))}</Text></View>
-                    </View>
-                    <View style={[styles.signalRow, { borderTopColor: colors.border }]}>
-                      <View style={[styles.signalIcon, { backgroundColor: colors.errorBg }]}><AcademicIcon name={{ ios: 'exclamationmark.circle', android: 'priority_high', web: 'priority_high' }} color={colors.error} size={18} /></View>
-                      <View style={styles.signalCopy}><Text style={[styles.signalLabel, { color: colors.textSecondary }]}>Action required</Text><Text selectable style={[styles.signalValue, { color: colors.text }]}>{compact(number(snapshot.advising.actionRequired))}</Text></View>
-                    </View>
-                    <View style={[styles.signalRow, { borderTopColor: colors.border }]}>
-                      <View style={[styles.signalIcon, { backgroundColor: colors.successBg }]}><AcademicIcon name={{ ios: 'doc.text', android: 'description', web: 'description' }} color={colors.success} size={18} /></View>
-                      <View style={styles.signalCopy}><Text style={[styles.signalLabel, { color: colors.textSecondary }]}>Documents processing</Text><Text selectable style={[styles.signalValue, { color: colors.text }]}>{compact(number(snapshot.documents.pending))}</Text></View>
-                    </View>
-                    {queueAnalytics ? (
-                      <View style={[styles.signalRow, { borderTopColor: colors.border }]}>
-                        <View style={[styles.signalIcon, { backgroundColor: colors.softBlue }]}><AcademicIcon name={{ ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' }} color={colors.primary} size={18} /></View>
-                        <View style={styles.signalCopy}><Text style={[styles.signalLabel, { color: colors.textSecondary }]}>Queue active load</Text><Text selectable style={[styles.signalValue, { color: colors.text }]}>{compact(number(queueAnalytics.activeLoad))}</Text></View>
-                      </View>
-                    ) : null}
-                  </SurfaceCard>
-                </BentoPanel>
-              </BentoGrid>
-
-              <BentoGrid style={styles.twoColumn}>
-                <BentoPanel size="medium" style={styles.column}>
-                  <SectionHeader title="Account Distribution" />
-                  <SurfaceCard style={styles.chartCard}>
-                    <DistributionRow label="Students" value={number(snapshot.users.student)} total={number(snapshot.users.total)} color={Academic.primary} />
-                    <DistributionRow label="Faculty" value={number(snapshot.users.faculty)} total={number(snapshot.users.total)} color={Academic.warningText} />
-                    <DistributionRow label="Staff" value={number(snapshot.users.staff)} total={number(snapshot.users.total)} color={Academic.success} />
-                    <DistributionRow label="Super admins" value={number(snapshot.users.superAdmin)} total={number(snapshot.users.total)} color={Academic.error} />
-                  </SurfaceCard>
-                </BentoPanel>
-                <BentoPanel size="medium" style={styles.column}>
-                  <SectionHeader title="Advising Pipeline" />
-                  <SurfaceCard style={styles.chartCard}>
-                    <DistributionRow label="Submitted" value={number(snapshot.advising.submitted)} total={number(snapshot.advising.total)} color={Academic.primary} />
-                    <DistributionRow label="Under evaluation" value={number(snapshot.advising.underEvaluation)} total={number(snapshot.advising.total)} color={Academic.warningText} />
-                    <DistributionRow label="Action required" value={number(snapshot.advising.actionRequired)} total={number(snapshot.advising.total)} color={Academic.error} />
-                    <DistributionRow label="Resolved" value={number(snapshot.advising.resolved)} total={number(snapshot.advising.total)} color={Academic.success} />
-                  </SurfaceCard>
-                </BentoPanel>
-              </BentoGrid>
-
-              <SectionHeader title="Service activity breakdown" badge="Aggregate report" />
-              <SurfaceCard style={styles.activityTable}>
-                <View style={[styles.activityTableHeader, compactTable && styles.activityTableHeaderCompact]}>
-                  <View style={styles.activityService}>
-                    <Text style={[styles.activityTableHeading, { color: colors.textSecondary }]}>Service area</Text>
-                  </View>
-                  <View style={styles.activityDetails}>
-                    <View style={styles.activityMetric}>
-                      <Text style={[styles.activityTableHeading, { color: colors.textSecondary }]}>{windowDays} days</Text>
-                    </View>
-                    <View style={styles.activityMetric}>
-                      <Text style={[styles.activityTableHeading, { color: colors.textSecondary }]}>All time</Text>
-                    </View>
-                    <View style={styles.activityStatus}>
-                      <Text style={[styles.activityTableHeading, { color: colors.textSecondary }]}>Status</Text>
-                    </View>
-                  </View>
-                </View>
-                {featureUsage.map(item => <ActivityTableRow key={item.label} item={item} windowDays={windowDays} compactLayout={compactTable} />)}
-              </SurfaceCard>
-
-              <SectionHeader title="Academic & Knowledge Coverage" />
-              <SurfaceCard style={styles.coverageCard}>
-                <View style={styles.coverageItem}>
-                  <AcademicIcon name={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }} color={colors.primary} size={21} />
-                  <Text style={[styles.coverageLabel, { color: colors.textSecondary }]}>Active schedules</Text>
-                  <Text selectable style={[styles.coverageValue, { color: colors.text }]}>{compact(number(snapshot.academics.schedules))}</Text>
-                </View>
-                <View style={[styles.coverageDivider, { backgroundColor: colors.border }]} />
-                <View style={styles.coverageItem}>
-                  <AcademicIcon name={{ ios: 'graduationcap', android: 'school', web: 'school' }} color={colors.primary} size={21} />
-                  <Text style={[styles.coverageLabel, { color: colors.textSecondary }]}>Active enrollments</Text>
-                  <Text selectable style={[styles.coverageValue, { color: colors.text }]}>{compact(number(snapshot.academics.studentEnrollments))}</Text>
-                </View>
-                <View style={[styles.coverageDivider, { backgroundColor: colors.border }]} />
-                <View style={styles.coverageItem}>
-                  <AcademicIcon name={{ ios: 'books.vertical', android: 'menu_book', web: 'menu_book' }} color={colors.primary} size={21} />
-                  <Text style={[styles.coverageLabel, { color: colors.textSecondary }]}>Verified sources</Text>
-                  <Text selectable style={[styles.coverageValue, { color: colors.text }]}>{compact(number(snapshot.knowledge.verifiedDocuments))}</Text>
-                </View>
-                <View style={[styles.coverageDivider, { backgroundColor: colors.border }]} />
-                <View style={styles.coverageItem}>
-                  <AcademicIcon name={{ ios: 'cylinder', android: 'database', web: 'database' }} color={colors.primary} size={21} />
-                  <Text style={[styles.coverageLabel, { color: colors.textSecondary }]}>Knowledge chunks</Text>
-                  <Text selectable style={[styles.coverageValue, { color: colors.text }]}>{compact(number(snapshot.knowledge.knowledgeChunks))}</Text>
-                </View>
-              </SurfaceCard>
-            </>
-          )}
+        <View style={styles.toolbar}>
+          <FilterChips label="Reporting period" options={WINDOWS.map(value => ({ value, label: `${value} days` }))} value={windowDays} onChange={setWindowDays} />
+          {snapshot ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.note, { color: colors.textSecondary }]}>
+              Updated {new Date(snapshot.generatedAt).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}
+            </Text>
+          ) : null}
         </View>
+
+        {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
+
+        {loading && !snapshot ? (
+          <>
+            <SurfaceCard><SkeletonBlock label="Loading the system snapshot" lines={2} /></SurfaceCard>
+            <SurfaceCard style={styles.listCard}><SkeletonRows rows={5} label="Loading service activity" /></SurfaceCard>
+          </>
+        ) : snapshot ? (
+          <>
+            <StatStrip
+              items={[
+                { label: 'Active accounts', value: compact(number(snapshot.users.active)), detail: `${compact(number(snapshot.users.newInWindow))} new in ${snapshot.windowDays} days` },
+                { label: 'Advising requests resolved', value: percentage(number(snapshot.advising.resolutionRate)), detail: `Average ${duration(number(snapshot.advising.averageResolutionMinutes))}` },
+                { label: 'Document requests completed', value: percentage(number(snapshot.documents.completionRate)), detail: `${compact(number(snapshot.documents.pending))} being processed` },
+                { label: 'AI questions resolved', value: percentage(number(snapshot.aiHelpdesk.resolutionRate)), detail: `${percentage(number(snapshot.aiHelpdesk.averageConfidence))} average confidence` },
+              ]}
+            />
+
+            <View style={[styles.pair, wide && styles.pairWide]}>
+              <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
+                <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Advising requests by stage</Text>
+                {TICKET_STATUSES.map(stage => (
+                  <DistributionRow
+                    key={stage}
+                    label={STATUS_LABEL[stage]}
+                    value={number(snapshot.advising[STAGE_KEY[stage]])}
+                    total={number(snapshot.advising.total)}
+                    color={ticketStatusColor(stage, colors)}
+                  />
+                ))}
+              </SurfaceCard>
+              <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
+                <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Accounts by role</Text>
+                {ACCOUNT_ROLES.map(([key, label]) => (
+                  <DistributionRow key={key} label={label} value={number(snapshot.users[key])} total={number(snapshot.users.total)} color={colors.accent} />
+                ))}
+              </SurfaceCard>
+            </View>
+
+            <View style={screenStyles.section}>
+              <SectionHeader title="Activity by service" description={`New records in the last ${snapshot.windowDays} days, and since the start.`} />
+              <SurfaceCard style={styles.listCard}>
+                {stacked ? null : (
+                  <View style={styles.tableHead}>
+                    <Text style={[styles.columnHead, styles.activityName, { color: colors.textSecondary }]}>Service</Text>
+                    <Text style={[styles.columnHead, styles.activityBarWide, { color: colors.textSecondary }]}>Last {snapshot.windowDays} days</Text>
+                    <View style={styles.activityEnd}>
+                      <Text style={[styles.columnHead, styles.activityTotal, { color: colors.textSecondary }]}>In all</Text>
+                      <Text style={[styles.columnHead, styles.activityStatus, { color: colors.textSecondary }]}>Status</Text>
+                    </View>
+                  </View>
+                )}
+                {featureUsage.map(item => <ActivityRow key={item.label} item={item} maximum={largestRecentActivity} stacked={stacked} />)}
+              </SurfaceCard>
+            </View>
+
+            <View style={[styles.pair, wide && styles.pairWide]}>
+              <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
+                <View style={styles.panelHead}>
+                  <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>System health</Text>
+                  <StatusBadge label={`Operations API: ${serviceStatus.label.toLowerCase()}`} tone={serviceStatus.tone} />
+                </View>
+                <View>
+                  <Fact label="Operations API response" value={service.latencyMs === null ? 'No response' : `${service.latencyMs} ms`} first />
+                  <Fact label="Analytics query" value={queryLatency === null ? 'Not measured' : `${queryLatency} ms`} />
+                  <Fact label="Open advising requests" value={openRequests === null ? 'Unavailable' : compact(openRequests)} />
+                  <Fact label="Accounts waiting for verification" value={compact(number(snapshot.users.pendingVerification))} />
+                </View>
+                {queueError ? <Text style={[styles.note, { color: colors.textSecondary }]}>{queueError} The rest of this report does not depend on it.</Text> : null}
+              </SurfaceCard>
+              <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
+                <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Academic and knowledge coverage</Text>
+                <View>
+                  <Fact label="Active schedules" value={compact(number(snapshot.academics.schedules))} first />
+                  <Fact label="Active enrollments" value={compact(number(snapshot.academics.studentEnrollments))} />
+                  <Fact label="Verified sources" value={compact(number(snapshot.knowledge.verifiedDocuments))} />
+                  <Fact label="Knowledge chunks" value={compact(number(snapshot.knowledge.knowledgeChunks))} />
+                </View>
+              </SurfaceCard>
+            </View>
+          </>
+        ) : null}
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -608,114 +402,39 @@ export default function SystemAnalyticsScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: { paddingHorizontal: Spacing.three, paddingBottom: 132 },
-  content: { width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center', gap: Spacing.three },
-  reportHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.four, padding: Spacing.four },
-  reportHeading: { flex: 1, minWidth: 230, gap: Spacing.one },
-  reportEyebrow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 3 },
-  reportEyebrowDot: { width: 7, height: 7, borderRadius: 4 },
-  reportEyebrowText: { fontSize: 11, fontWeight: '600', letterSpacing: 1.1 },
-  reportTitle: { fontSize: 30, lineHeight: 36, fontWeight: '600', letterSpacing: -0.7 },
-  reportSubtitle: { maxWidth: 650, fontSize: 13, lineHeight: 20 },
-  reportContext: { minWidth: 178, padding: Spacing.three, borderRadius: 18, alignItems: 'flex-start', gap: 5 },
-  reportContextTitle: { fontSize: 13, fontWeight: '600' },
-  reportContextCaption: { fontSize: 11, lineHeight: 16 },
-  toolbarCard: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.three, padding: Spacing.three },
-  toolbarCopy: { flex: 1, minWidth: 180, gap: 2 },
-  toolbarLabel: { fontSize: 13, fontWeight: '500' },
-  toolbarHint: { fontSize: 11, lineHeight: 16 },
-  toolbarControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
-  windowRail: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  windowButton: { minHeight: 36, paddingHorizontal: 13, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
-  windowText: { fontSize: 12, fontWeight: '500' },
-  refreshButton: { minHeight: 36, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  refreshText: { fontSize: 12, fontWeight: '500' },
-  refreshDisabled: { opacity: 0.6 },
-  updatedText: { fontSize: 11, fontWeight: '400', fontVariant: ['tabular-nums'] },
-  pressed: { opacity: 0.82, transform: [{ scale: 0.98 }] },
-  loadingState: { minHeight: 280, alignItems: 'center', justifyContent: 'center', gap: Spacing.three },
-  loadingText: { fontSize: 14, fontWeight: '400' },
-  healthCard: { gap: Spacing.three },
-  healthHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  healthIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  healthCopy: { flex: 1, gap: 2 },
-  healthTitle: { fontSize: 16, fontWeight: '600' },
-  healthSubtitle: { fontSize: 12, lineHeight: 17 },
-  healthDetails: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: Spacing.three, borderTopWidth: 1, gap: Spacing.three },
-  healthDetail: { flex: 1, minWidth: 112, gap: 3 },
-  healthDetailLabel: { fontSize: 11, fontWeight: '500' },
-  healthDetailValue: { fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  optionalNote: { fontSize: 11, lineHeight: 16, paddingHorizontal: 3 },
-  metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  metricGridWide: { gap: Spacing.three },
-  overviewMetric: { width: '48%', minWidth: 145, minHeight: 132, justifyContent: 'space-between', gap: 5 },
-  overviewMetricWide: { width: '22.8%', flexGrow: 1 },
-  metricIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  metricValue: { fontSize: 25, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  metricLabel: { fontSize: 13, fontWeight: '500' },
-  metricDetail: { fontSize: 11, lineHeight: 16 },
-  primaryReportGrid: { gap: Spacing.three, alignItems: 'stretch' },
-  activityPanelWide: { flexBasis: '65%' },
-  signalPanelWide: { flexBasis: '32%' },
-  signalPanelStacked: { flexBasis: '100%' },
-  twoColumn: { gap: Spacing.three },
-  column: { gap: Spacing.two },
-  chartCard: { gap: Spacing.three },
-  distributionRow: { gap: 7 },
-  distributionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  distributionLabel: { fontSize: 12, fontWeight: '500' },
-  distributionValue: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  barTrack: { height: 5, borderRadius: 999, overflow: 'hidden' },
-  barFill: { height: '100%', borderRadius: 999 },
-  aggregatePanel: { gap: Spacing.three },
-  aggregatePanelIntro: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: Spacing.three },
-  aggregatePanelCopy: { flex: 1, gap: 3 },
-  aggregatePanelTitle: { fontSize: 15, fontWeight: '600' },
-  aggregatePanelDescription: { fontSize: 12, lineHeight: 17 },
-  aggregatePanelTotal: { alignItems: 'flex-end' },
-  aggregatePanelTotalValue: { fontSize: 22, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  aggregatePanelTotalLabel: { fontSize: 10, fontWeight: '500' },
-  aggregateBars: { gap: Spacing.two },
-  aggregateRow: { gap: 7 },
-  aggregateHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  aggregateLabelGroup: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  aggregateIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  aggregateCopy: { flex: 1, minWidth: 0, gap: 1 },
-  aggregateLabel: { fontSize: 12, fontWeight: '500' },
-  aggregateDescription: { fontSize: 10, lineHeight: 15 },
-  aggregateValue: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  aggregateTrack: { height: 5, marginLeft: 44, borderRadius: 999, overflow: 'hidden' },
-  aggregateFill: { height: '100%', borderRadius: 999 },
-  signalPanel: { paddingVertical: 0 },
-  signalCardWide: { flex: 1, justifyContent: 'space-between' },
-  signalRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 11, borderTopWidth: 1 },
-  signalFirstRow: { borderTopWidth: 0 },
-  signalIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  signalCopy: { flex: 1, gap: 2 },
-  signalLabel: { fontSize: 11, fontWeight: '500' },
-  signalValue: { fontSize: 18, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  activityTable: { paddingVertical: 0 },
-  activityTableHeader: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: Spacing.two, borderBottomWidth: 1 },
-  activityTableHeaderCompact: { display: 'none' },
-  activityTableHeading: { fontSize: 10, fontWeight: '500', textTransform: 'uppercase', letterSpacing: 0.45, textAlign: 'right' },
-  activityRow: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingVertical: 10, borderTopWidth: 1 },
-  activityRowCompact: { minHeight: 0, flexDirection: 'column', alignItems: 'stretch', gap: Spacing.two, paddingVertical: 12 },
-  activityService: { flex: 1, minWidth: 170, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  activityServiceCompact: { flex: 0, width: '100%', minWidth: 0 },
-  activityDetails: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  activityDetailsCompact: { width: '100%', justifyContent: 'flex-end' },
-  activityIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  activityCopy: { flex: 1, minWidth: 0, gap: 1 },
-  activityTitle: { fontSize: 12, fontWeight: '600' },
-  activityDescription: { fontSize: 10, lineHeight: 15 },
-  activityMetric: { width: 82, gap: 2, alignItems: 'flex-end', flexShrink: 0 },
-  activityMetricValue: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  activityMetricLabel: { fontSize: 10, lineHeight: 14, textAlign: 'right' },
-  activityStatus: { width: 112, alignItems: 'flex-end', flexShrink: 0 },
-  coverageCard: { gap: 0 },
-  coverageItem: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 11 },
-  coverageLabel: { flex: 1, fontSize: 13, fontWeight: '500' },
-  coverageValue: { fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  coverageDivider: { height: 1, marginLeft: 32 },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three },
+  note: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  listCard: { padding: 0 },
+  pair: { gap: Spacing.three },
+  pairWide: { flexDirection: 'row', alignItems: 'stretch' },
+  panel: { gap: Spacing.three, minWidth: 0 },
+  panelWide: { flex: 1 },
+  panelHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
+  panelTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.section, lineHeight: 25, fontWeight: '600' },
+  // Bars are square at the baseline and rounded at the end that carries the value.
+  track: { height: 8, borderRadius: 2, overflow: 'hidden' },
+  bar: { height: '100%', borderTopRightRadius: 4, borderBottomRightRadius: 4 },
+  distribution: { gap: 6 },
+  distributionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: Spacing.two },
+  distributionLabel: { flexShrink: 1, fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  distributionValue: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  distributionShare: { fontSize: TypeScale.caption, fontWeight: '400' },
+  tableHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.four, paddingHorizontal: 20, paddingVertical: 12 },
+  columnHead: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18, fontWeight: '500' },
+  activity: { gap: 8, paddingHorizontal: 20, paddingVertical: 14, borderTopWidth: 1 },
+  activityWide: { flexDirection: 'row', alignItems: 'center', gap: Spacing.four },
+  activityName: { flex: 1.1, minWidth: 0 },
+  activityLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 22, fontWeight: '600' },
+  activityNote: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  activityBar: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  activityBarWide: { flex: 1, minWidth: 0 },
+  activityTrack: { flex: 1 },
+  activityValue: { minWidth: 40, textAlign: 'right', fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  activityEnd: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, flexShrink: 0 },
+  activityFoot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
+  activityTotal: { minWidth: 52, textAlign: 'right', fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  activityStatus: { width: 150 },
+  fact: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three, paddingVertical: 8 },
+  factLabel: { flexShrink: 1, fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
+  factValue: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600', textAlign: 'right', fontVariant: ['tabular-nums'] },
 });

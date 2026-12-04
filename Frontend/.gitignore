@@ -21,3 +21,6 @@ android/
 .vercel
 .env*
 !.env.example
+
+# Firebase Android client config (supplied through EAS for cloud builds)
+google-services.json

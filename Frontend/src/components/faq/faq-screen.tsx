@@ -1,67 +1,91 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import Animated, { FadeIn, LinearTransition, ReduceMotion } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View, type PressableStateCallbackType } from 'react-native';
 
 import RoleGuard from '@/components/role-guard';
 import {
-  Academic,
   AcademicIcon,
-  AppBackdrop,
+  ActionButton,
   EmptyState,
-  IconButton,
-  StatusBadge,
+  ExpandIcon,
+  FilterChips,
+  ListCard,
+  Notice,
+  SearchField,
   SurfaceCard,
   formatCategory,
+  heading,
+  rowFeedback,
+  type AcademicIconName,
 } from '@/components/ui/academic-ui';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { BackHeader } from '@/components/ui/back-header';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Screen } from '@/components/ui/screen';
+import { SkeletonRows } from '@/components/ui/skeleton';
+import { Fonts, Layout, ReadableWidth, Spacing, TypeScale, type ThemeColors } from '@/constants/theme';
+import { useAuth } from '@/context/auth';
+import { useAppTheme } from '@/context/theme';
+import { describeError } from '@/lib/errors';
+import { canUseAssistant } from '@/lib/roles';
 import { supabase } from '@/lib/supabase';
 
-interface FaqArticle {
+import { DocumentBody } from './document-body';
+
+interface FaqDocument {
   id: string;
   title: string;
   category: string;
-  answer: string;
+  source_type: string;
+  status: 'provisional' | 'approved';
+  summary: string;
+  body: string;
   keywords: string[];
 }
 
+/** How much weight an entry carries. The whole label always shows; it is the point of the line. */
+function sourceLine(doc: FaqDocument, colors: ThemeColors): { label: string; color: string; icon: AcademicIconName } {
+  if (doc.source_type === 'app_guide') return { label: 'CAS Assist help', color: colors.textSecondary, icon: { ios: 'info.circle', android: 'info', web: 'info' } };
+  if (doc.status === 'provisional') return { label: 'General guidance, confirm with the CAS office', color: colors.warning, icon: { ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' } };
+  return { label: 'Approved by the CAS office', color: colors.success, icon: { ios: 'checkmark.shield', android: 'verified_user', web: 'verified_user' } };
+}
+
+/**
+ * The same knowledge base the assistant answers from (review M1: one source of
+ * truth). Students see what applies to them; provisional guidance is labelled.
+ */
 function FaqContent() {
   const router = useRouter();
-  const colors = useTheme();
-  const [articles, setArticles] = useState<FaqArticle[]>([]);
+  const { profile } = useAuth();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const [docs, setDocs] = useState<FaqDocument[]>([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
+  // Home and Services open this screen with ?q=; the screen stays mounted between visits on web.
+  const { q } = useLocalSearchParams<{ q?: string }>();
+  useEffect(() => {
+    if (typeof q === 'string') {
+      setSearch(q);
+      setCategory('all');
+    }
+  }, [q]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setError(null);
     const { data, error: queryError } = await supabase
-      .from('tier1_knowledge_articles')
-      .select('id, title, category, answer, keywords')
-      .eq('state', 'active')
+      .from('knowledge_documents')
+      .select('id, title, category, source_type, status, summary, body, keywords')
+      .in('status', ['provisional', 'approved'])
       .order('category')
       .order('title');
-    if (queryError) setError(queryError.message);
-    else setArticles(data ?? []);
+    setError(queryError ? describeError(queryError, 'The FAQ could not be loaded. Try again.') : null);
+    if (!queryError) setDocs((data as FaqDocument[] | null) ?? []);
   }, []);
 
-  useEffect(() => {
-    void load().finally(() => setLoading(false));
-  }, [load]);
+  useEffect(() => { void load().finally(() => setLoading(false)); }, [load]);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -69,112 +93,109 @@ function FaqContent() {
     setRefreshing(false);
   }
 
+  const categories = useMemo(() => Array.from(new Set(docs.map(doc => doc.category))).sort(), [docs]);
   const visible = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return articles.filter(article => {
-      const matchesCategory = category === 'all' || article.category === category;
-      const matchesSearch = !query || [article.title, article.answer, article.category, ...article.keywords]
-        .some(value => value.toLowerCase().includes(query));
-      return matchesCategory && matchesSearch;
-    });
-  }, [articles, category, search]);
-
-  const categories = useMemo(() => Array.from(new Set(articles.map(article => article.category))).sort(), [articles]);
+    const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
+    const inTopic = docs.filter(doc => category === 'all' || doc.category === category);
+    if (!terms.length) return inTopic;
+    // Every word must appear somewhere in the entry ("office hours" also finds "hours of the office").
+    // Entries whose title, summary or keywords match come first; ties keep the topic order.
+    const hits = (text: string) => terms.filter(term => text.includes(term)).length;
+    return inTopic
+      .map(doc => {
+        const title = doc.title.toLowerCase();
+        const lead = [doc.summary, ...doc.keywords].join(' ').toLowerCase();
+        const text = `${title} ${lead} ${doc.body.toLowerCase()}`;
+        return { doc, matches: terms.every(term => text.includes(term)), score: hits(title) * 3 + hits(lead) * 2 };
+      })
+      .filter(entry => entry.matches)
+      .sort((a, b) => b.score - a.score)
+      .map(entry => entry.doc);
+  }, [category, docs, search]);
+  const hasProvisional = docs.some(doc => doc.status === 'provisional' && doc.source_type !== 'app_guide');
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <AppBackdrop />
-      <View style={styles.header}>
-        <IconButton
-          icon={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
-          onPress={() => router.back()}
-          label="Go back"
-          bg={colors.muted}
-          color={colors.textSecondary}
-        />
-        <View style={styles.headerCopy}>
-          <Text style={[styles.title, { color: colors.navy }]}>Frequently Asked Questions</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Approved answers used by the AI Helpdesk</Text>
-        </View>
-        <StatusBadge label={`${visible.length} of ${articles.length} answers`} tone="success" />
-      </View>
+    <Screen>
+      <BackHeader
+        title="Frequently asked questions"
+        subtitle="The same information the CAS assistant answers from."
+        right={profile?.hasActiveCasAccess && canUseAssistant(profile.role) ? (
+          <ActionButton label="Ask CAS AI" variant="secondary" size="sm" icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} onPress={() => router.push('/chatbot')} />
+        ) : undefined}
+      />
 
       <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scroll}>
         <View style={styles.content}>
-          <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <AcademicIcon name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} color={colors.textSecondary} size={19} />
-            <TextInput
-              style={[styles.searchInput, { color: colors.text }]}
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search questions and answers"
-              placeholderTextColor={colors.textSecondary}
-              returnKeyType="search"
-              autoCorrect={false}
+          <SearchField value={search} onChangeText={setSearch} placeholder="Search, in English or Filipino" label="Search frequently asked questions" />
+          {categories.length > 1 ? (
+            <FilterChips
+              label="Topic"
+              value={category}
+              onChange={setCategory}
+              scrolls={width < Layout.compactBreakpoint}
+              options={[{ value: 'all', label: 'All topics' }, ...categories.map(value => ({ value, label: formatCategory(value) }))]}
             />
-          </View>
+          ) : null}
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRail}>
-            {['all', ...categories].map(item => {
-              const active = category === item;
-              return (
-                <Pressable
-                  key={item}
-                  onPress={() => setCategory(item)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  style={[styles.categoryChip, { backgroundColor: active ? colors.primary : colors.muted }, active && styles.categoryChipActive]}>
-                  <Text style={[styles.categoryText, { color: active ? '#FFFFFF' : colors.textSecondary }]}>{item === 'all' ? 'All categories' : formatCategory(item)}</Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          <View style={[styles.scopeNotice, { backgroundColor: colors.successBg }]}>
-            <AcademicIcon name={{ ios: 'checkmark.shield', android: 'verified_user', web: 'verified_user' }} color={colors.success} size={18} />
-            <Text style={[styles.scopeText, { color: colors.navy }]}>These answers cover CAS Assist workflows. Official fees, requirements, deadlines, and decisions must come from an approved institutional source.</Text>
-          </View>
+          {hasProvisional ? (
+            <Notice
+              tone="warning"
+              message="The CAS handbook has not been added yet. Entries marked general guidance follow common practice in Philippine colleges; confirm deadlines, fees and requirements with the CAS office."
+            />
+          ) : null}
 
           {loading ? (
-            <ActivityIndicator color={colors.primary} style={styles.loader} />
-          ) : error ? (
-            <EmptyState title="FAQs unavailable" message={error} icon={{ ios: 'exclamationmark.triangle', android: 'priority_high', web: 'priority_high' }} />
+            <SurfaceCard style={styles.listCard}><SkeletonRows rows={4} label="Loading frequently asked questions" /></SurfaceCard>
+          ) : error && docs.length === 0 ? (
+            <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} />
           ) : visible.length === 0 ? (
-            <EmptyState title="No matching FAQ" message="Try a broader search or choose another category." icon={{ ios: 'questionmark.circle', android: 'info', web: 'info' }} />
-          ) : visible.map(article => {
-            const open = expanded === article.id;
-            return (
-              <Animated.View key={article.id} layout={LinearTransition.duration(180).reduceMotion(ReduceMotion.System)}>
-                <Pressable onPress={() => setExpanded(open ? null : article.id)} accessibilityRole="button" accessibilityState={{ expanded: open }}>
-                  <SurfaceCard style={styles.faqCard} accent={open ? 'blue' : undefined}>
-                    <View style={styles.questionRow}>
-                      <View style={styles.questionCopy}>
-                        <StatusBadge label={formatCategory(article.category)} tone="blue" />
-                        <Text selectable style={[styles.question, { color: colors.navy }]}>{article.title}</Text>
+            <EmptyState
+              title={docs.length === 0 ? 'No entries yet' : 'Nothing matches'}
+              message={docs.length === 0 ? 'Entries appear here once the CAS office adds them.' : 'Try other words, choose another topic, or ask CAS AI.'}
+              icon={{ ios: 'questionmark.circle', android: 'info', web: 'info' }}
+              action={docs.length > 0 ? { label: 'Show everything', onPress: () => { setSearch(''); setCategory('all'); } } : undefined}
+            />
+          ) : (
+            <>
+              {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
+              <ListCard>
+                {visible.map(doc => {
+                  const open = expanded === doc.id;
+                  const source = sourceLine(doc, colors);
+                  return (
+                    <View key={doc.id}>
+                      <View {...heading(2)}>
+                        <Pressable
+                          onPress={() => setExpanded(open ? null : doc.id)}
+                          accessibilityRole="button"
+                          aria-expanded={open}
+                          style={(state: PressableStateCallbackType & { hovered?: boolean }) => [styles.questionRow, rowFeedback(colors, state)]}>
+                          <View style={styles.questionCopy}>
+                            <Text style={[styles.question, { color: colors.navy }]}>{doc.title}</Text>
+                            {doc.summary ? <Text style={[styles.summary, { color: colors.textSecondary }]}>{doc.summary}</Text> : null}
+                            <View style={styles.source}>
+                              <View style={styles.sourceIcon}><AcademicIcon name={source.icon} size={14} color={source.color} /></View>
+                              <Text style={[styles.sourceText, { color: source.color }]}>{source.label}</Text>
+                            </View>
+                          </View>
+                          <ExpandIcon open={open} color={colors.textSecondary} size={20} />
+                        </Pressable>
                       </View>
-                      <AcademicIcon
-                        name={{ ios: open ? 'chevron.up' : 'chevron.down', android: open ? 'keyboard_arrow_up' : 'keyboard_arrow_down', web: open ? 'keyboard_arrow_up' : 'keyboard_arrow_down' }}
-                        color={colors.primary}
-                        size={20}
-                      />
+                      <Disclosure open={open}>
+                        <View style={styles.answer}><DocumentBody body={doc.body} /></View>
+                      </Disclosure>
                     </View>
-                    {open ? (
-                      <Animated.View entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)} style={[styles.answerBox, { borderTopColor: colors.border }]}>
-                        <Text selectable style={[styles.answer, { color: colors.textSecondary }]}>{article.answer}</Text>
-                      </Animated.View>
-                    ) : null}
-                  </SurfaceCard>
-                </Pressable>
-              </Animated.View>
-            );
-          })}
+                  );
+                })}
+              </ListCard>
+            </>
+          )}
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -187,26 +208,15 @@ export default function FaqScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Academic.background },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: Spacing.three, paddingTop: Spacing.three, paddingBottom: 12 },
-  headerCopy: { flex: 1, gap: 2 },
-  title: { color: Academic.navy, fontSize: 20, fontWeight: '600' },
-  subtitle: { color: Academic.textSecondary, fontSize: 12, fontWeight: '400' },
-  scroll: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.five },
-  content: { width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center', gap: Spacing.three },
-  searchBox: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 14, borderRadius: 16, backgroundColor: Academic.card, borderWidth: 1, borderColor: Academic.border },
-  searchInput: { flex: 1, minHeight: 48, color: Academic.navy, fontSize: 14 },
-  categoryRail: { gap: Spacing.two, paddingRight: Spacing.three },
-  categoryChip: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999 },
-  categoryChipActive: { backgroundColor: Academic.primary },
-  categoryText: { fontSize: 12, fontWeight: '500' },
-  scopeNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 12, borderRadius: 15, backgroundColor: Academic.successBg },
-  scopeText: { flex: 1, color: Academic.navy, fontSize: 12, lineHeight: 18 },
-  loader: { paddingVertical: Spacing.five },
-  faqCard: { gap: Spacing.three },
-  questionRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  questionCopy: { flex: 1, alignItems: 'flex-start', gap: 8 },
-  question: { color: Academic.navy, fontSize: 15, lineHeight: 21, fontWeight: '600' },
-  answerBox: { paddingTop: Spacing.three, borderTopWidth: 1, borderTopColor: Academic.border },
-  answer: { color: Academic.textSecondary, fontSize: 14, lineHeight: 21 },
+  scroll: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.six },
+  content: { width: '100%', maxWidth: 848, alignSelf: 'center', gap: Spacing.three },
+  listCard: { padding: 0 },
+  questionRow: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.three, paddingHorizontal: 20, paddingVertical: 16 },
+  questionCopy: { flex: 1, minWidth: 0, gap: 3 },
+  question: { fontFamily: Fonts.display, fontSize: TypeScale.section, lineHeight: 25, fontWeight: '600', letterSpacing: -0.2 },
+  summary: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '400', maxWidth: ReadableWidth },
+  source: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  sourceIcon: { paddingTop: 2 },
+  sourceText: { flex: 1, fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18, fontWeight: '500' },
+  answer: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 20 },
 });

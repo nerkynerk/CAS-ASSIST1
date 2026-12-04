@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { type ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View, type PressableStateCallbackType } from 'react-native';
 
 import {
   AcademicIcon,
-  SurfaceCard,
+  material,
   type AcademicIconName,
   type StatusTone,
 } from '@/components/ui/academic-ui';
@@ -26,6 +26,11 @@ function getToneColors(tone: DashboardActionTone, colors: ReturnType<typeof useA
   }
 }
 
+/**
+ * Shortcut tile: icon, title, one line of help and an arrow. The tile itself is the
+ * single bordered surface; hover changes its fill and the arrow, and keyboard focus is
+ * drawn by the global focus-visible ring, so no second outline can appear on click.
+ */
 export function DashboardActionCard({
   label,
   caption,
@@ -42,8 +47,6 @@ export function DashboardActionCard({
   size?: 'wide' | 'compact';
 }) {
   const { colors } = useAppTheme();
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
   const toneColors = getToneColors(tone, colors);
 
   return (
@@ -52,33 +55,33 @@ export function DashboardActionCard({
       accessibilityLabel={label}
       accessibilityHint={caption}
       onPress={onPress}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      style={({ pressed }) => [
-        styles.actionPressable,
+      style={(state: PressableStateCallbackType & { hovered?: boolean }) => [
+        styles.actionTile,
         size === 'wide' && styles.actionWide,
-        hovered && styles.actionHovered,
-        focused && { outlineStyle: 'solid', outlineWidth: 2, outlineColor: colors.primary, outlineOffset: 2 },
-        pressed && styles.actionPressed,
+        material(colors, 'pane'),
+        state.hovered && { backgroundColor: colors.surfaceMuted, borderColor: colors.borderStrong },
+        state.pressed && styles.actionPressed,
       ]}>
-      <SurfaceCard style={[styles.actionCard, { borderColor: hovered || focused ? toneColors.foreground : colors.border }]}>
-        <View style={[styles.actionIcon, { backgroundColor: toneColors.background }]}>
-          <AcademicIcon name={icon} color={toneColors.foreground} size={21} />
-        </View>
-        <View style={styles.actionCopy}>
-          <Text style={[styles.actionLabel, { color: colors.navy }]} numberOfLines={2}>{label}</Text>
-          {caption ? <Text style={[styles.actionCaption, { color: colors.textSecondary }]} numberOfLines={2}>{caption}</Text> : null}
-        </View>
-        <View style={[styles.actionArrow, { backgroundColor: hovered || focused ? toneColors.foreground : colors.backgroundSelected }]}>
-          <AcademicIcon
-            name={{ ios: 'arrow.up.right', android: 'chevron_right', web: 'chevron_right' }}
-            color={hovered || focused ? '#FFFFFF' : toneColors.foreground}
-            size={18}
-          />
-        </View>
-      </SurfaceCard>
+      {(state: PressableStateCallbackType & { hovered?: boolean }) => (
+        <>
+          <View style={styles.actionTop}>
+            <View style={[styles.actionIcon, { backgroundColor: toneColors.background }]}>
+              <AcademicIcon name={icon} color={toneColors.foreground} size={20} />
+            </View>
+            <View style={[styles.actionArrow, { backgroundColor: state.hovered ? colors.primary : 'transparent', borderColor: state.hovered ? colors.primary : colors.border }]}>
+              <AcademicIcon
+                name={{ ios: 'arrow.up.right', android: 'arrow_outward', web: 'arrow_outward' }}
+                color={state.hovered ? colors.onPrimary : colors.navy}
+                size={16}
+              />
+            </View>
+          </View>
+          <View style={styles.actionCopy}>
+            <Text style={[styles.actionLabel, { color: colors.navy }]} numberOfLines={2}>{label}</Text>
+            {caption ? <Text style={[styles.actionCaption, { color: colors.textSecondary }]} numberOfLines={2}>{caption}</Text> : null}
+          </View>
+        </>
+      )}
     </Pressable>
   );
 }
@@ -137,55 +140,57 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexGrow: 1,
   },
-  actionPressable: {
+  actionTile: {
     flexGrow: 1,
-    flexBasis: 210,
+    flexBasis: 200,
     flexShrink: 1,
     minWidth: 0,
+    minHeight: 150,
     borderRadius: Radius.card,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    padding: 18,
+    justifyContent: 'space-between',
+    gap: Spacing.three,
   },
-  actionWide: { flexBasis: 430 },
-  actionHovered: {
-    transform: [{ translateY: -2 }],
-  },
+  actionWide: { flexBasis: 280 },
   actionPressed: {
-    opacity: 0.86,
+    opacity: 0.9,
     transform: [{ scale: 0.985 }],
   },
-  actionCard: {
-    minHeight: 104,
+  actionTop: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    padding: Spacing.three,
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
   },
   actionIcon: {
     width: 42,
     height: 42,
-    borderRadius: Radius.control,
+    borderRadius: Radius.tile,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionCopy: {
-    flex: 1,
     minWidth: 0,
     gap: Spacing.one,
   },
   actionLabel: {
-    fontFamily: Fonts.sans,
-    fontSize: TypeScale.control,
-    lineHeight: 19,
+    fontFamily: Fonts.display,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: '600',
+    letterSpacing: -0.2,
   },
   actionCaption: {
     fontFamily: Fonts.sans,
-    fontSize: TypeScale.caption,
-    lineHeight: 17,
+    fontSize: TypeScale.small,
+    lineHeight: 18,
   },
   actionArrow: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

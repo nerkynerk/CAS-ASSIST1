@@ -134,17 +134,17 @@ export const casTheme = {
 │ │ action + updated at     │ │
 │ └─────────────────────────┘ │
 │ My next class / room        │
-│ Ask CAS AI / New request    │
+│ New request / search        │
 │ Official updates / calendar │
 ├─────────────────────────────┤
-│ Home  Requests  AI  Updates │
+│ Home Requests Services Prof.│
 └─────────────────────────────┘
 ```
 
 - Use white rounded cards on the mint-tinted background, navy primary buttons and teal active indicators, matching the desktop reference DNA. `[ADAPTATION]`
 - One content column for narrow screens; top bar and a compact bottom tab or equivalent router navigation **instead of full admin sidebar**. `[ADAPTATION]`
 - Prioritize **`Action Required` ticket** and urgent **room change** over a decorative hero. `[PAPER + ADAPTATION]`
-- Proposed tabs: **Home**, **Requests**, **Ask CAS**, **Updates**; schedules/calendar/profile via accessible subnavigation. Navigation naming can follow the existing repo so long as all primary tasks are discoverable. `[ADAPTATION]`
+- Final tabs (specification §18, November 28, 2026; supersedes the earlier Home, Requests, Ask CAS, Updates proposal): **Home**, **Requests**, **Services**, **Profile**, with the inbox behind a **header bell**. Services lists advising, documents, class schedule, room changes, calendar, announcements, FAQ and contact; the same four destinations appear on the Android app, the phone browser and the desktop rail. No floating assistant button. `[SPEC]`
 - Browser-responsive experience is explicitly described in Ch. 3 p. 62. If Expo native targets also exist in repository, preserve behavior and shared tokens; do not force a native-only feature absent in the web deployment. `[PAPER]`
 
 ## 5. Screen-by-screen implementation specification
@@ -203,6 +203,8 @@ This is the set of four status labels, **not** necessarily an unconditional stri
 
 - **Announcements admin:** Use `Announcements.png` headline + muted subtitle, navy “New announcement” action, search and priority filter, stacked cards. Permit only authorized publishers; show publish/priority/expiry metadata. `[BASE44 + PAPER]`
 - **Student notices:** Use the same white cards, but no CMS controls. Order current official notices newest-first; give urgent messages higher visual prominence without disrupting chronology rules. `[PAPER + ADAPTATION]`
+- **Notices first (owner decision, November 29, 2026):** on the student and faculty dashboards, official notices (pinned first, then newest) sit directly under the greeting, ahead of classes, requests and room changes. Columns stack on phones and take their content height; they stretch only side by side. `[OWNER DECISION]`
+- **One selection shape and one transition (owner request, November 29, 2026):** every dock and rail marks the current page with the same fully rounded pill (`NAV_PILL`, 56 × 32; the whole row in the expanded desktop rail). Tab changes use one 180 ms cross-fade on Android, iOS and web (`TabTransition`), and none with reduced motion. Cards do not animate individually. Dashboards do not repeat links that are already in the dock, the rail or the page header. `[OWNER DECISION]`
 - **Academic calendar:** **No dedicated calendar screenshot** exists. Build a quiet light grid/list design using the same cards, chips, and navy action palette. Show deadlines, drop/add periods, holidays, and CAS events only when officially supplied. `[PAPER + ADAPTATION]`
 - **Notification inbox:** `Notifications.png` shows a compact inbox with an unread-only filter, “Mark all read” and centered empty state. This is a suitable pattern for persistent in-app notices (recommended) even where web push/browser permission is unavailable. `[BASE44; persistence recommendation]`
 - **Privacy:** Do not expose student-specific advising details in public notification payloads or an announcement feed. `[RECOMMENDED]`
@@ -351,3 +353,106 @@ Before claiming a screen is finished:
 `Frontend/src/components/auth/verification-pending-screen.tsx` adapts the centered authentication-card pattern from `design-reference/base44/Login.png` using the existing `SurfaceCard`, `StatusBadge`, `ActionButton`, theme colors, spacing, and typography. There is no exact pending-verification screenshot. The screen explains pending, rejected, missing-affiliation, and access-check failure states, with refresh and sign-out actions. It does not approve accounts or expose operational navigation. This is an authorized FR-01 security adaptation; browser/mobile rendering and accessibility still require manual verification.
 
 Verified archived accounts retain authorized history screens, with operational controls disabled or hidden. The four ticket labels and existing navigation routes are preserved. Database authorization remains the security boundary.
+
+### Request category suggestion — 2026-11-24
+
+The student form places details above the category chips so students can request a suggestion before choosing a type. A secondary button opens a tentative suggestion or a human-review message. Students explicitly select a category. Staff use the same chips in the request record and confirm corrections with **Save category**. These controls adapt the surfaces and filters in `Requests.png` and `RequestsNew.png` to FR-05 and FR-07.
+
+### Academic redesign — 2026-11-26
+
+The approved redesign keeps the Base44 direction and fixes its tokens in `Frontend/src/constants/theme.ts`. Ink navy `#12313D` carries primary actions and headings. Teal `#0B7F77` marks selection and the Under Evaluation stage. The canvas is `#F1F5F4` with white surfaces and `#DCE6E4` rules. Amber marks Action Required and green marks Resolved, always next to the text label.
+
+Newsreader is used for page titles, request titles and key figures such as the wait estimate and new room. Public Sans is used for all interface text. Both fonts are self-hosted from `Frontend/public/fonts/` under the SIL Open Font License. Labels are sentence case; the redesign drops uppercase eyebrows. Corner radius grows with hierarchy: chip 6, control 8, card 12, panel 16.
+
+The signature component is the Lifecycle Rail in `components/ui/academic-ui.tsx`. It shows the four research stages and marks only the current one, without implying which earlier stages a request visited. It appears on the landing page, student request cards, the staff queue and the request record. The desktop shell follows `Super_Admin Dashboard.png`, with a grouped, role-scoped sidebar, a top bar with inbox count, theme toggle and profile. Phones get a labelled bottom dock in solid CAS ink with a light pill on the active item, identical on the Android app and in phone browsers (four items for students: Home, Requests, Services, Profile); it hides while the keyboard is open. The inbox opens from the header bell for every role. Profile shows the person's photo, or initials until one is added.
+
+New screens follow the same system. The calendar has no Base44 reference and uses a quiet month grid with agenda cards. The inbox adapts `Notifications.png` with unread filters and a centered empty state. Change report: `docs/reviewer/FRONTEND_REDESIGN_AND_WORKFLOW_COMPLETION.md`.
+
+### Glass redesign — 2026-11-26 (supersedes the token values above)
+
+The user asked for a glassmorphism interface and set this document's earlier constraints aside for it. The concept is a frosted service window: the CAS office window, made digital.
+
+**Light field and grid**
+- A fixed light field paints behind every web page: teal from the upper left, dusk blue from the right, a glacier wash from below.
+- A faint ruled grid lies behind it and blurs away under panes.
+- Page containers use the `page` token, which is transparent on web and the opaque canvas on native.
+
+**Materials** (`glass(colors, level)` in `components/ui/academic-ui.tsx`):
+- `pane` for cards
+- `raised` for the floating sidebar, top bar, mobile dock, hero window and chat composer
+- `control` for chips, secondary buttons and icon buttons
+
+Panes are at least 54% opaque so text keeps AA contrast.
+
+**Fields:** every text entry uses `fieldWell()` through `TextField` or `SearchField`: one border plus a soft focus ring drawn by the shell. Bare inputs never draw an outline.
+
+**Tokens**
+- Ink `#0F2B37` and teal `#0A7A72`.
+- Radius: chip 8, control 12, card 18, panel 24.
+- Newsreader for titles and figures; Public Sans for all interface text, set explicitly on every text style.
+- Sentence case everywhere except the four research status names.
+
+Change report: `docs/reviewer/GLASS_REDESIGN_AND_UI_CONSISTENCY.md`.
+
+### Guide alignment — 2026-11-26 (supersedes the glass redesign)
+
+The user dropped glassmorphism for a guide on adaptive interfaces, purposeful motion, selective depth and translucency, accessibility, and data storytelling.
+
+- **Surfaces and depth:**
+  - Content sits on solid surfaces with two elevation levels: `material(colors, 'pane')`.
+  - Only the floating top bar is translucent: `material(colors, 'raised')`. The phone dock is solid CAS ink on the Android app and in phone browsers (November 29: the blurred Android bar let content show through).
+  - Controls use `material(colors, 'control')`.
+- **Lifecycle colors:**
+  - Submitted, Under Evaluation, Action Required and Resolved are blue, teal, orange and neutral gray.
+  - The set is validated for color-vision deficiency in both themes and always paired with a text label.
+- **Motion:** 160 ms press and hover feedback, and a short tab fade. Both are off under reduced motion.
+- **Selection and contrast:** selected chips show a check mark. Secondary text is at least 5.5:1 on white.
+- **Filters:** each section owns its filters. The type filter shows counts.
+- **Adaptive actions:** headers lead with the user's most urgent next step, such as opening a request that is in Action Required.
+- **Data storytelling:** dense numbers become a sentence plus a simple chart, e.g. "Queue at a glance" on the staff queue, whose stages filter the list.
+
+Change report: `docs/reviewer/UI_GUIDE_ALIGNMENT_AND_FIXES.md`.
+
+### Dashboard reference redesign — 2026-11-27 (supersedes the guide-alignment look)
+
+The user supplied three dashboard references and the official CAS seal. The behaviour of the guide-alignment pass stays.
+
+- **Frame:**
+  - Desktop screens are a rounded canvas (radius 28) on a sage backdrop `#C4D0C7`, beside a floating ink rail (`colors.rail`).
+  - The rail shows labels from 1280 px and icons with tooltips below that; people can toggle it.
+  - Phones get a slim top bar with the seal and the inbox bell, and an ink bottom dock.
+- **Logo:** the official seal through `SealMark`, always on a white disc. It appears on the rail, the phone top bar, the sign-in screens and the web icons.
+- **Type:** Albert Sans for titles and figures (`Fonts.display`; `Fonts.serif` aliases it); Public Sans for interface text.
+- **Shape:** radius chip 8 < control 12 < tile 16 < card 22 < canvas 28. Buttons, tabs, search fields and badges are pills.
+- **Headline numbers:** one `StatStrip` card split into segments, never a row of look-alike metric cards.
+- **Highlight:** at most one `SurfaceCard tone="sun"` per screen, with `onSun` text, for the most important figure or action.
+- **Tiles and lists:**
+  - Shortcuts are `DashboardActionCard` tiles with an arrow.
+  - People in lists get an `Avatar`.
+  - Hover changes fill; keyboard focus uses the global ring only.
+
+Change report: `docs/reviewer/DASHBOARD_REFERENCE_REDESIGN.md`.
+
+### Interface pass — 2026-11-30 (refines the dashboard reference redesign)
+
+The frame, colours, type and shapes above stay. This pass settles how screens are composed.
+
+- **Three carried ideas:**
+  - The line: a person's place in the queue is drawn as a numbered line (`QueueLine`). The staff home leads with "Next in line".
+  - The four stations: one `LifecycleRail` and `StageGlyph` wherever a request's stage shows. The four research names never change.
+  - The doors: rooms are `RoomPlate` door plates. A moved class shows the usual room struck through and the new room in mint with a teal edge (`RoomMove`, `RoomSlip`).
+- **Highlight:** still at most one `SurfaceCard tone="sun"` per screen: the queue card (student), "Next in line" (staff), Service quality (administrator), documents in use (knowledge).
+- **Lists before cards:** records are rows in one `ListCard`. Links are `LinkRow`. The `DashboardActionCard` tiles are no longer used.
+- **Page frame:** `Screen` with `screenStyles`, one `RoleHeroHeader` per page, and `BackHeader` on pages that hide the dock. On phones the back button sits with the title's first line.
+- **Choosing:** `FilterChips` filter. Pass `scrolls` for a long list on a phone. `ChoiceCards` answer a form question. `CheckChips`, `CheckRow` and `CheckField` select several.
+- **In place:** forms, details and answers open next to what they change, through `Disclosure`. A selection's actions sit in a sticky `SelectionBar` (web).
+- **Loading and failure:** placeholders have the shape of the content (`SkeletonRows`, `SkeletonBlock`). A failed load shows a `Notice` with Retry and never an empty state. Only real network failures mention the connection.
+- **Motion** (`Motion` in `constants/theme.ts`, same curves in `global.css`):
+  - Press 160 ms, reveal 200 ms, move 320 ms. Ease-out is `cubic-bezier(0.23, 1, 0.32, 1)`; ease-in-out is for things that travel.
+  - Only transform and opacity move. `Disclosure` is the one height animation.
+  - Motion answers an action or explains a change. Pages, cards, rows and charts have no entrance animation.
+  - Under reduced motion things fade; nothing travels, scales or loops.
+- **Text:** sentence case, no labels above headings, no all-capitals. Headings use `heading(1 | 2 | 3)`, one level 1 per page. Text avoids a single word on its last line (`text-wrap-style`, web).
+- **Accessibility on web:** use `aria-*` props (React Native Web ignores `accessibilityState`). Controls are never nested.
+
+Change report: `docs/reviewer/INTERFACE_PASS_WEB_UI.md`.

@@ -1,30 +1,26 @@
-import Constants, { ExecutionEnvironment } from 'expo-constants';
-import * as Device from 'expo-device';
-import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { useRouter, type Href } from 'expo-router';
+import { useEffect } from 'react';
 
-export interface PushNotificationState {
-  expoPushToken: string | null;
-  permissionGranted: boolean;
-  lastNotification: unknown | null;
-}
+import { enablePhonePush, phonePushSupported } from '@/lib/phone-push';
 
-export function usePushNotifications(userId: string | undefined): PushNotificationState {
-  const [expoPushToken, setExpoPushToken]         = useState<string | null>(null);
-  const [permissionGranted, setPermissionGranted] = useState(false);
-  const [lastNotification, setLastNotification] = useState<unknown | null>(null);
+/**
+ * Native push (review H6): asks for permission, links this phone's Expo push
+ * token to the signed-in account and opens the page a notification points to.
+ * Web browsers use Web Push instead, which people turn on in Profile.
+ */
+export function usePushNotifications(userId: string | undefined) {
+  const router = useRouter();
 
   useEffect(() => {
-    if (
-      !userId
-      || Platform.OS === 'web'
-      || !Device.isDevice
-      || Constants.executionEnvironment === ExecutionEnvironment.StoreClient
-    ) return;
+    if (!userId || !phonePushSupported()) return;
 
     let cancelled = false;
-    let notificationSubscription: { remove: () => void } | undefined;
     let responseSubscription: { remove: () => void } | undefined;
+
+    const openLink = (data: unknown) => {
+      const link = data && typeof data === 'object' && 'link' in data ? (data as { link?: unknown }).link : undefined;
+      if (typeof link === 'string' && link.startsWith('/')) router.push(link as Href);
+    };
 
     void (async () => {
       try {
@@ -40,39 +36,17 @@ export function usePushNotifications(userId: string | undefined): PushNotificati
           }),
         });
 
-        if (Platform.OS === 'android') {
-          await Notifications.setNotificationChannelAsync('cas-assist', {
-            name: 'CAS Assist',
-            importance: Notifications.AndroidImportance.HIGH,
-            vibrationPattern: [0, 250, 250, 250],
-            lightColor: '#39AEA9',
-          });
-        }
-
-        const existing = await Notifications.getPermissionsAsync();
-        const finalStatus = existing.status === 'granted'
-          ? existing.status
-          : (await Notifications.requestPermissionsAsync()).status;
-        if (cancelled || finalStatus !== 'granted') return;
-
-        setPermissionGranted(true);
-        const projectId =
-          Constants.expoConfig?.extra?.eas?.projectId
-          ?? Constants.easConfig?.projectId;
-        if (projectId) {
-          const token = await Notifications.getExpoPushTokenAsync({ projectId });
-          if (!cancelled) setExpoPushToken(token.data);
-        }
-
-        notificationSubscription = Notifications.addNotificationReceivedListener(notification => {
-          setLastNotification(notification);
+        responseSubscription = Notifications.addNotificationResponseReceivedListener(response => {
+          openLink(response.notification.request.content.data);
         });
-        responseSubscription = Notifications.addNotificationResponseReceivedListener(() => {
-          // Typed payload routing is added with the notification infrastructure phase.
-        });
+        const opening = await Notifications.getLastNotificationResponseAsync();
+        if (opening && !cancelled) openLink(opening.notification.request.content.data);
+        if (!cancelled) await enablePhonePush();
       } catch (error) {
+        // Push is an addition to the inbox, which works without it. Profile shows whether this phone
+        // is connected and lets the person try again.
         if (__DEV__) {
-          console.warn('Push notifications are unavailable in this runtime.', {
+          console.warn('Push notifications are unavailable on this device.', {
             name: error instanceof Error ? error.name : 'UnknownError',
           });
         }
@@ -81,12 +55,7 @@ export function usePushNotifications(userId: string | undefined): PushNotificati
 
     return () => {
       cancelled = true;
-      notificationSubscription?.remove();
       responseSubscription?.remove();
     };
-  }, [userId]);
-
-  return { expoPushToken, permissionGranted, lastNotification };
+  }, [router, userId]);
 }
-
-// ── Push token registration ───────────────────────────────────

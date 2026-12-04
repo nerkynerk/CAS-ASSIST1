@@ -1,44 +1,65 @@
+/* Self-hosted typefaces (SIL Open Font License, see /fonts/LICENSE.txt). */
+@font-face {
+  font-family: 'Albert Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/albert-sans-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Public Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/public-sans-latin.woff2') format('woff2');
+}
+
 :root {
   --font-sans:
-    Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica,
-    Arial, sans-serif;
-  --font-display: var(--font-sans);
+    'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  /* Display face for titles and figures. `--font-serif` is kept as an alias for older styles. */
+  --font-display: 'Albert Sans', 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-serif: var(--font-display);
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace;
-  --font-rounded: 'SF Pro Rounded', 'Hiragino Maru Gothic ProN', Meiryo, 'MS PGothic', sans-serif;
-  --font-serif: var(--font-sans);
+  --font-rounded: var(--font-sans);
 
-  /* Dark-mode aware body colors */
-  --body-bg: #f5f7f6;
-  --body-color: #132523;
-  --selection-bg: rgba(11, 125, 119, 0.78);
-  --selection-color: #ffffff;
-  --focus-ring: rgba(11, 125, 119, 0.45);
-  --glass-standard: rgba(255, 255, 255, 0.9);
-  --glass-strong: rgba(255, 255, 255, 0.96);
-  --glass-soft: rgba(255, 255, 255, 0.78);
-  --glass-border: rgba(19, 62, 59, 0.11);
-  --glass-blur: 6px;
+  --body-bg: #ffffff;
+  --body-color: #17191e;
+  --selection-bg: rgba(43, 102, 228, 0.2);
+  --selection-color: #121a24;
+  --focus-ring: #2b66e4;
+
+  --scrollbar: rgba(18, 26, 36, 0.2);
+
+  /* Same curves as Motion in constants/theme.ts. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 :root[data-theme='dark'] {
-  --body-bg: #0C1716;
-  --body-color: #F2F7F5;
-  --selection-bg: rgba(94, 209, 200, 0.42);
+  --body-bg: #0f1318;
+  --body-color: #eceff3;
+  --selection-bg: rgba(143, 178, 255, 0.32);
   --selection-color: #ffffff;
-  --focus-ring: rgba(94, 209, 200, 0.5);
-  --glass-standard: rgba(24, 40, 38, 0.9);
-  --glass-strong: rgba(24, 40, 38, 0.96);
-  --glass-soft: rgba(24, 40, 38, 0.78);
-  --glass-border: rgba(211, 237, 231, 0.11);
+  --focus-ring: #8fb2ff;
+  --scrollbar: rgba(224, 231, 240, 0.22);
 }
 
 html,
-body,
-#root {
+body {
   width: 100%;
   min-height: 100%;
-  background: var(--body-bg, #f3f6f4);
+  background-color: var(--body-bg, #ffffff);
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 100%;
+  background: transparent;
 }
 
 html {
@@ -55,31 +76,84 @@ body,
 
 body {
   margin: 0;
-  color: var(--body-color, #132523);
+  color: var(--body-color, #17191e);
   font-family: var(--font-sans);
+  font-feature-settings: 'kern' 1;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 ::selection {
-  color: #ffffff;
-  background: rgba(11, 125, 119, 0.78);
+  color: var(--selection-color);
+  background: var(--selection-bg);
 }
 
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 input,
 textarea,
 select {
+  font-family: var(--font-sans);
   font-size: 16px;
+}
+
+/* Keyboard focus is always visible; pointer focus stays quiet. The outline follows
+   each element's own radius; it never changes the element's shape. */
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Text inputs sit inside a field shell that draws its own focus ring, so the bare
+   input never draws a second, offset outline. */
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* Text avoids a single word on its last line, and titles break evenly, where the browser can. */
+div[dir='auto'] {
+  text-wrap-style: pretty;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap-style: balance;
+}
+
+/* Autofill must not paint a second box inside the frosted field. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--body-color);
+  caret-color: var(--body-color);
+  transition: background-color 600000s 0s, color 600000s 0s;
+}
+
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
+/* The assistant's question box starts as one line and grows with what is typed, where supported. */
+#assistant-question {
+  field-sizing: content;
 }
 
 a,
 button,
-[role='button'] {
+[role='button'],
+[role='tab'] {
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
@@ -87,14 +161,18 @@ button,
 }
 
 #app-tab-bar {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
-  padding-left: max(1rem, env(safe-area-inset-left, 0px));
-  padding-right: max(1rem, env(safe-area-inset-right, 0px));
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+}
+
+/* The phone top bar grows into the notch area; pages add the same inset below it. */
+#app-top-bar {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 @media (min-width: 980px) {
   #app-tab-bar {
     padding: 0;
+  }
 }
 
 @media (pointer: coarse) {
@@ -105,25 +183,70 @@ button,
   }
 }
 
-@media (max-width: 680px) {
-  #app-tab-bar {
-    padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
-    padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+/* Entrances and the loading pulse; components refer to these by name. */
+@keyframes cas-fade {
+  from {
+    opacity: 0;
   }
 }
 
+@keyframes cas-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes cas-tip {
+  from {
+    opacity: 0;
+    transform: translateX(-4px) scale(0.97);
+  }
+}
+
+@keyframes cas-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+@keyframes cas-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Reduced motion: things still fade so a change is noticed, but nothing travels, scales or loops. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    transition-property: opacity, color, background-color, border-color, box-shadow !important;
   }
-}
 
-@media (prefers-reduced-transparency: reduce) {
-  [style*='backdrop-filter'] {
-    backdrop-filter: none !important;
+  @keyframes cas-rise {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes cas-tip {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes cas-sheet {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes cas-pulse {
+    50% {
+      opacity: 1;
+    }
   }
 }
