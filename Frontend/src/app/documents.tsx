@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshControl, StyleSheet, Text, useWindowDimensions, View, type TextInput } from 'react-native';
 
 import { DocumentRequestThread } from '@/components/documents/document-thread';
 import RoleGuard from '@/components/role-guard';
 import {
   ActionButton,
   EmptyState,
+  FieldError,
   FilterChips,
   ListCard,
   Notice,
@@ -27,6 +28,7 @@ import { useAuth } from '@/context/auth';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/lib/toast';
 
 interface DocumentRequest {
   id: string;
@@ -119,7 +121,10 @@ function DocumentsScreenContent() {
   const [copies, setCopies] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
+  const [docTypeError, setDocTypeError] = useState<string | null>(null);
+  const [purposeError, setPurposeError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const purposeRef = useRef<TextInput>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -167,17 +172,35 @@ function DocumentsScreenContent() {
 
   function openForm() {
     setFormError(null);
-    setSubmitted(false);
+    setDocTypeError(null);
+    setPurposeError(null);
     setView('new');
   }
 
+  function chooseDocType(value: string) {
+    setDocType(value);
+    setDocTypeError(null);
+  }
+
+  function editPurpose(value: string) {
+    setPurpose(value);
+    if (value.trim()) setPurposeError(null);
+  }
+
   async function handleSubmit() {
-    if (!profile?.hasActiveCasAccess || submitting) return;
+    if (!profile?.hasActiveCasAccess || inFlight.current) return;
     setFormError(null);
-    if (!docType) { setFormError('Choose the document you need.'); return; }
-    if (!purpose.trim()) { setFormError('Write what the document is for.'); return; }
+    const missingType = docType ? null : 'Choose the document you need.';
+    const missingPurpose = purpose.trim() ? null : 'Write what the document is for.';
+    setDocTypeError(missingType);
+    setPurposeError(missingPurpose);
+    if (missingType || missingPurpose) {
+      if (missingPurpose && !missingType) purposeRef.current?.focus();
+      return;
+    }
     if (!userId) { setFormError('Your session expired. Sign in again.'); return; }
 
+    inFlight.current = true;
     setSubmitting(true);
     const { error } = await supabase.from('document_requests').insert({
       student_id: userId,
@@ -187,16 +210,21 @@ function DocumentsScreenContent() {
       status: 'submitted',
     });
     setSubmitting(false);
+    inFlight.current = false;
 
     if (error) {
       setFormError('Your request was not submitted. Try again; your text is kept here.');
     } else {
+      const label = DOC_LABEL[docType] ?? 'Your document request';
       setDocType('');
       setPurpose('');
       setCopies(1);
       await fetchRequests();
-      setSubmitted(true);
       setView('list');
+      showToast('Document request submitted', {
+        description: `${label} is now Submitted. Its progress appears in your list.`,
+        id: 'document-request-submitted',
+      });
     }
   }
 
@@ -211,14 +239,17 @@ function DocumentsScreenContent() {
           <RoleHeroHeader title="New document request" subtitle="Processing time depends on office verification." />
           <SurfaceCard style={[styles.form, compact && styles.formCompact]}>
             <SectionHeader title="1. Choose a document" />
-            <ChoiceCards label="Document type" options={DOC_TYPES} value={docType} onChange={setDocType} disabled={submitting} />
+            <ChoiceCards label="Document type" options={DOC_TYPES} value={docType} onChange={chooseDocType} disabled={submitting} />
+            {docTypeError ? <FieldError message={docTypeError} /> : null}
 
             <SectionHeader title="2. Say what it is for" description="Include any instructions for the office. Files cannot be attached to document requests." />
             <TextField
               label="Purpose"
               placeholder="For example, scholarship application or employment requirements"
               value={purpose}
-              onChangeText={setPurpose}
+              onChangeText={editPurpose}
+              inputRef={purposeRef}
+              error={purposeError ?? undefined}
               multiline
               numberOfLines={4}
               maxLength={300}
@@ -229,6 +260,9 @@ function DocumentsScreenContent() {
             <SectionHeader title="3. Number of copies" />
             <FilterChips label="Number of copies" options={COPY_OPTIONS} value={String(copies)} onChange={value => setCopies(Number(value))} />
 
+            {docTypeError || purposeError ? (
+              <Notice tone="error" message="Not submitted yet. Fix the fields marked above; everything you entered is kept." />
+            ) : null}
             {formError ? <Notice tone="error" message={formError} /> : null}
             <View style={[styles.formActions, compact && styles.formActionsCompact]}>
               <ActionButton label="Cancel" variant="secondary" onPress={() => setView('list')} disabled={submitting} />
@@ -259,7 +293,6 @@ function DocumentsScreenContent() {
           ) : <StatusBadge label="Read-only account" tone="warning" />}
         />
 
-        {submitted ? <Notice tone="success" message="Request submitted. Its progress appears here." action={{ label: 'Dismiss', onPress: () => setSubmitted(false) }} /> : null}
         {loadError ? <Notice tone="error" message={loadError} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
 
         {requests.length > 1 ? (

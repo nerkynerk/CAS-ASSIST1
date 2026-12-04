@@ -15,6 +15,7 @@ import ResetPasswordScreen from '@/components/auth/reset-password-screen';
 import VerificationPendingScreen from '@/components/auth/verification-pending-screen';
 import { ActionButton, SealMark, heading } from '@/components/ui/academic-ui';
 import { KeyboardRoot } from '@/components/ui/keyboard';
+import { ToastRoot } from '@/components/ui/toaster';
 import { AuthProvider, useAuth, type LoginCategory } from '@/context/auth';
 import { NotificationsProvider } from '@/context/notifications';
 import { AppThemeProvider, useAppTheme } from '@/context/theme';
@@ -211,9 +212,11 @@ export default function RootLayout() {
   return (
     <KeyboardRoot>
       <AppThemeProvider>
-        <AuthProvider>
-          <ThemedApplication />
-        </AuthProvider>
+        <ToastRoot>
+          <AuthProvider>
+            <ThemedApplication />
+          </AuthProvider>
+        </ToastRoot>
       </AppThemeProvider>
     </KeyboardRoot>
   );

@@ -35,6 +35,45 @@ export const STATUS_MEANING_STAFF: Record<TicketStatus, string> = {
   resolved: 'Completed by an authorized CAS staff member.',
 };
 
+export type TicketViewer = 'student' | 'staff';
+
+export interface NextStep {
+  /** `viewer`: the person looking moves it forward; `other`: someone else does; `done`: nobody needs to. */
+  owner: 'viewer' | 'other' | 'done';
+  /** Who acts, in the viewer's words, e.g. "Your turn" or "With CAS staff". */
+  label: string;
+  /** What happens next, short enough for a list row. */
+  detail: string;
+  /** A reassurance or instruction shown only on the request page. */
+  note?: string;
+}
+
+/**
+ * Who moves a request forward next. It follows from the status alone (the same rule as the queue's
+ * `awaiting` column in staff_ticket_queue), plus whether the student wrote last.
+ */
+export function nextStep(status: string | null | undefined, viewer: TicketViewer, lastMessageRole: 'student' | 'staff' | null = null): NextStep | null {
+  if (!isTicketStatus(status)) return null;
+  if (viewer === 'student') {
+    switch (status) {
+      case 'submitted': return { owner: 'other', label: 'With CAS staff', detail: 'Waiting for a staff member to open it.', note: 'Nothing to do yet. You will be notified when it changes.' };
+      case 'under_evaluation': return { owner: 'other', label: 'With CAS staff', detail: 'A staff member is reviewing it.', note: 'You will be notified if they need anything from you.' };
+      case 'action_required': return { owner: 'viewer', label: 'Your turn', detail: 'Reply with what CAS staff asked for.', note: 'Your request stays on hold until you reply.' };
+      case 'resolved': return { owner: 'done', label: 'Completed', detail: 'Read the official response.' };
+    }
+  }
+  switch (status) {
+    case 'submitted': return { owner: 'viewer', label: 'Staff to act', detail: 'Not opened yet.' };
+    case 'under_evaluation': return {
+      owner: 'viewer',
+      label: 'Staff to act',
+      detail: lastMessageRole === 'student' ? 'The student replied.' : 'Respond, ask for information or resolve.',
+    };
+    case 'action_required': return { owner: 'other', label: 'With the student', detail: 'Waiting for their reply.' };
+    case 'resolved': return { owner: 'done', label: 'Completed', detail: 'No action needed.' };
+  }
+}
+
 export type StatusToneName = 'submitted' | 'evaluation' | 'action' | 'resolved' | 'unknown';
 
 export const STATUS_TONE: Record<TicketStatus, StatusToneName> = {

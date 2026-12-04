@@ -8,6 +8,7 @@ import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
 import { formatShortDate } from '@/lib/tickets';
+import { showToast } from '@/lib/toast';
 
 import { AccountActions, type AccountListItem } from './account-actions';
 import { Pager, PanelLoading, PanelScroll, panelStyles } from './panel';
@@ -48,7 +49,7 @@ export function AccountsPanel() {
   const [page, setPage] = useState<AccountPage | null>(null);
   const [viewerIsPrimary, setViewerIsPrimary] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ message: string; tone: 'success' | 'warning' } | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const latest = useRef(0);
 
   useEffect(() => {
@@ -82,8 +83,10 @@ export function AccountsPanel() {
 
   useEffect(() => { void load(); }, [load]);
 
+  /** A saved change is confirmed with a toast; a warning about it stays on the page until dismissed. */
   async function changed(message?: string, tone: 'success' | 'warning' = 'success') {
-    if (message) setNotice({ message, tone });
+    if (message && tone === 'success') showToast(message);
+    setWarning(message && tone === 'warning' ? message : null);
     await load();
   }
 
@@ -92,7 +95,7 @@ export function AccountsPanel() {
       {!viewerIsPrimary ? (
         <Notice tone="info" polite={false} message="You are a delegated administrator. Approving registrations, changing roles and deleting accounts are reserved for the primary administrator; you can decline registrations and limit access." />
       ) : null}
-      {notice ? <Notice tone={notice.tone} message={notice.message} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
+      {warning ? <Notice tone="warning" message={warning} action={{ label: 'Dismiss', onPress: () => setWarning(null) }} /> : null}
       {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void load(); } }} /> : null}
 
       <SurfaceCard style={panelStyles.filters}>

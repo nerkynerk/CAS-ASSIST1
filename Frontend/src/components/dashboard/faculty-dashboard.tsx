@@ -30,6 +30,7 @@ import { dayGreeting } from '@/lib/dates';
 import { describeError } from '@/lib/errors';
 import { requestPushDelivery } from '@/lib/notifications';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/lib/toast';
 
 interface PostedChange {
   id: string;
@@ -77,11 +78,11 @@ export default function FacultyDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [formClassId, setFormClassId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [unsentWarning, setUnsentWarning] = useState<string | null>(null);
   const [cancelPending, setCancelPending] = useState(false);
   const changesRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const profileId = profile?.id;
@@ -143,7 +144,6 @@ export default function FacultyDashboard() {
   function openForm(classId: string | null) {
     if (!canPost) return;
     setFormClassId(classId ?? (classes.length === 1 ? classes[0]!.assignment_id : null));
-    setNotice(null);
     setView('room-change');
   }
 
@@ -156,7 +156,7 @@ export default function FacultyDashboard() {
     requestPushDelivery();
     setCancelling(null);
     setCancelReason('');
-    setNotice('Room change cancelled. Enrolled students were told the class is back in its usual room.');
+    showToast('Room change cancelled. Enrolled students were told the class is back in its usual room.');
     await fetchData();
   }
 
@@ -176,8 +176,10 @@ export default function FacultyDashboard() {
             classes={classes}
             initialClassId={formClassId}
             onCancel={() => setView('main')}
-            onPublished={message => {
-              setNotice(message);
+            onPublished={(message, notified) => {
+              // A change nobody received stays on the dashboard as a warning instead of a passing toast.
+              if (notified) showToast(message);
+              else setUnsentWarning(message);
               setView('main');
               void fetchData();
             }}
@@ -302,8 +304,8 @@ export default function FacultyDashboard() {
           right={canPost ? <ActionButton label="Post a room change" icon={{ ios: 'mappin', android: 'location_on', web: 'location_on' }} onPress={() => openForm(null)} /> : <StatusBadge label="Read-only account" tone="warning" />}
         />
 
-        {notice ? <Notice tone="success" message={notice} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
 
+        {unsentWarning ? <Notice tone="warning" message={unsentWarning} action={{ label: 'Dismiss', onPress: () => setUnsentWarning(null) }} /> : null}
         {/* Official notices come first, so faculty see them as soon as they open the app. */}
         <DashboardNotices notices={announcements} loading={loading} failed={failed.notices} />
 

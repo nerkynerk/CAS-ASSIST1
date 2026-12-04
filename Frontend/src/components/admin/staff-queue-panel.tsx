@@ -20,7 +20,8 @@ import {
 } from '@/components/ui/academic-ui';
 import { Disclosure } from '@/components/ui/disclosure';
 import { DeskCallPanel } from '@/components/visits/desk-call-panel';
-import { Layout, Spacing } from '@/constants/theme';
+import { NextStepLine } from '@/components/tickets/next-step';
+import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
@@ -28,6 +29,7 @@ import { requestPushDelivery } from '@/lib/notifications';
 import { fetchStaffQueue, type QueueAssignment, type QueueItem, type QueuePage, type QueueSort } from '@/lib/staff-queue';
 import { supabase } from '@/lib/supabase';
 import { formatOfficeWait, useTicketAging } from '@/lib/ticket-aging';
+import { showToast } from '@/lib/toast';
 import { TICKET_STATUSES, requestReference, type TicketStatus } from '@/lib/tickets';
 
 import { Pager, PanelLoading, PanelScroll, panelStyles } from './panel';
@@ -54,7 +56,7 @@ export function StaffQueuePanel({ initialAssignment = 'all' }: { initialAssignme
   const { colors } = useAppTheme();
   const { categories, labelOf } = useTicketCategories();
   const { width } = useWindowDimensions();
-  const wide = width >= Layout.wideBreakpoint;
+  const wide = width >= TABLE_WIDTH;
   const canUpdate = profile?.hasActiveCasAccess === true;
   const [status, setStatus] = useState<QueueStage>('open');
   const [assignment, setAssignment] = useState<QueueAssignment>(initialAssignment);
@@ -122,6 +124,8 @@ export function StaffQueuePanel({ initialAssignment = 'all' }: { initialAssignme
       return;
     }
     if (action === 'start') requestPushDelivery();
+    const reference = requestReference(ticket);
+    showToast(action === 'start' ? `${reference} is now Under Evaluation` : `${reference} is assigned to you`, { id: `ticket-${ticket.id}` });
     await refresh();
   }
 
@@ -141,7 +145,7 @@ export function StaffQueuePanel({ initialAssignment = 'all' }: { initialAssignme
         <SearchField
           value={search}
           onChangeText={setSearch}
-          placeholder={wide ? 'Search REQ number, student name, email, student number or details' : 'Search the queue'}
+          placeholder={width >= Layout.wideBreakpoint ? 'Search REQ number, student name, email, student number or details' : 'Search the queue'}
           label="Search the advising queue by REQ number, student or details"
           style={styles.search}
         />
@@ -203,38 +207,75 @@ export function StaffQueuePanel({ initialAssignment = 'all' }: { initialAssignme
       ) : (
         <>
           <ListCard>
+            {wide ? (
+              // Column names for the desktop rows; each row also reads in full on its own.
+              <View aria-hidden style={[styles.columnHead, { borderBottomColor: colors.border, backgroundColor: colors.surfaceMuted }]}>
+                <Text style={[styles.columnLabel, styles.colRequest, { color: colors.textSecondary }]}>Request</Text>
+                <Text style={[styles.columnLabel, styles.colWhat, { color: colors.textSecondary }]}>Type and student</Text>
+                <Text style={[styles.columnLabel, styles.colStage, { color: colors.textSecondary }]}>Stage</Text>
+                <Text style={[styles.columnLabel, styles.colNext, { color: colors.textSecondary }]}>Next step</Text>
+                <View style={styles.colActions} />
+              </View>
+            ) : null}
             {page.items.map(ticket => {
               const age = aging.get(ticket.id);
               const overdue = age && age.level !== 'ok' ? age : null;
               const canClaim = canUpdate && !ticket.assigned_to && ticket.status !== 'resolved';
               const canStart = canUpdate && ticket.status === 'submitted';
+              const reference = requestReference(ticket);
+              const assignee = ticket.assigned_to === profile?.id ? 'Assigned to you' : ticket.assignee_name ? `Assigned to ${ticket.assignee_name}` : 'Unassigned';
+              const badges = (
+                <>
+                  <TicketStatusBadge status={ticket.status} />
+                  {ticket.flagged ? <StatusBadge label="Flagged" tone="warning" /> : null}
+                  {overdue ? (
+                    <StatusBadge label={`Waiting ${formatOfficeWait(overdue.officeMinutes)}`} tone={overdue.level === 'red' ? 'error' : 'warning'} />
+                  ) : null}
+                </>
+              );
+              const student = `${ticket.student_name}${ticket.student_number ? `, ${ticket.student_number}` : ''}`;
               return (
                 <View key={ticket.id} style={wide ? styles.rowWide : null}>
                   <Pressable
                     onPress={() => router.push(`/ticket/${ticket.id}` as Href)}
                     accessibilityRole="link"
                     style={(state: PressableStateCallbackType & { hovered?: boolean }) => [styles.rowMain, wide && styles.rowMainWide, rowFeedback(colors, state)]}>
-                    <View style={styles.rowHead}>
-                      <Text {...heading(3)} style={[panelStyles.title, { color: colors.navy }]}>{labelOf(ticket.category)}</Text>
-                      <TicketStatusBadge status={ticket.status} />
-                      {ticket.flagged ? <StatusBadge label="Flagged" tone="warning" /> : null}
-                      {overdue ? (
-                        <StatusBadge label={`Waiting ${formatOfficeWait(overdue.officeMinutes)}`} tone={overdue.level === 'red' ? 'error' : 'warning'} />
-                      ) : null}
-                    </View>
-                    <Text style={[panelStyles.meta, { color: colors.textSecondary }]} numberOfLines={2}>
-                      <Text style={[styles.strong, { color: colors.navy }]}>{ticket.student_name}</Text>
-                      {`, ${requestReference(ticket)}, ${ticket.student_email}`}{ticket.student_number ? `, ${ticket.student_number}` : ''}
-                    </Text>
-                    <Text style={[panelStyles.body, { color: colors.text }]} numberOfLines={2}>{ticket.description}</Text>
-                    <Text style={[panelStyles.meta, { color: colors.textSecondary }]}>
-                      Submitted {formatRelative(ticket.created_at)}
-                      {`, ${ticket.assigned_to === profile?.id ? 'assigned to you' : ticket.assignee_name ? `assigned to ${ticket.assignee_name}` : 'unassigned'}`}
-                      {ticket.message_count ? `, ${ticket.message_count} message${ticket.message_count === 1 ? '' : 's'}` : ''}
-                      {ticket.awaiting === 'staff' && ticket.last_message_role === 'student' ? ', student replied' : ''}
-                    </Text>
+                    {wide ? (
+                      <>
+                        <View style={styles.colRequest}>
+                          <Text style={[styles.reference, { color: colors.navy }]}>{reference}</Text>
+                          <Text style={[panelStyles.meta, { color: colors.textSecondary }]}>{formatRelative(ticket.created_at)}</Text>
+                        </View>
+                        <View style={styles.colWhat}>
+                          <Text {...heading(3)} style={[panelStyles.title, { color: colors.navy }]} numberOfLines={1}>{labelOf(ticket.category)}</Text>
+                          <Text style={[panelStyles.meta, { color: colors.textSecondary }]} numberOfLines={1}>{student}</Text>
+                          <Text style={[panelStyles.meta, { color: colors.textSecondary }]} numberOfLines={1}>{ticket.description}</Text>
+                        </View>
+                        <View style={[styles.colStage, styles.badges]}>{badges}</View>
+                        <View style={styles.colNext}>
+                          <NextStepLine status={ticket.status} viewer="staff" lastMessageRole={ticket.last_message_role} />
+                          <Text style={[panelStyles.meta, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {assignee}{ticket.message_count ? `, ${ticket.message_count} message${ticket.message_count === 1 ? '' : 's'}` : ''}
+                          </Text>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <View style={styles.rowHead}>
+                          <Text style={[styles.reference, { color: colors.navy }]}>{reference}</Text>
+                          {badges}
+                        </View>
+                        <Text {...heading(3)} style={[panelStyles.title, { color: colors.navy }]} numberOfLines={1}>{labelOf(ticket.category)}</Text>
+                        <Text style={[panelStyles.meta, { color: colors.textSecondary }]} numberOfLines={1}>{student}</Text>
+                        <NextStepLine status={ticket.status} viewer="staff" lastMessageRole={ticket.last_message_role} />
+                        <Text style={[panelStyles.meta, { color: colors.textTertiary }]}>
+                          Submitted {formatRelative(ticket.created_at)}, {assignee.charAt(0).toLowerCase() + assignee.slice(1)}
+                          {ticket.message_count ? `, ${ticket.message_count} message${ticket.message_count === 1 ? '' : 's'}` : ''}
+                        </Text>
+                      </>
+                    )}
                   </Pressable>
-                  {canClaim || canStart ? (
+                  {wide || canClaim || canStart ? (
                     <View style={[styles.rowActions, wide && styles.rowActionsWide]}>
                       {canStart ? (
                         <ActionButton
@@ -272,14 +313,26 @@ export function StaffQueuePanel({ initialAssignment = 'all' }: { initialAssignme
   );
 }
 
+/** Window width where the queue becomes a table of columns; narrower screens stack each request. */
+const TABLE_WIDTH = 1200;
+const ACTIONS_WIDTH = 176;
+
 const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
   search: { flexGrow: 1, flexShrink: 1, flexBasis: 220 },
+  columnHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, paddingLeft: 20, paddingVertical: 10, borderBottomWidth: 1 },
+  columnLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18, fontWeight: '600' },
+  colRequest: { width: 112, gap: 2 },
+  colWhat: { flex: 1, minWidth: 0, gap: 2 },
+  colStage: { width: 196 },
+  colNext: { width: 244, gap: 4 },
+  colActions: { width: ACTIONS_WIDTH },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 6 },
+  reference: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '700', letterSpacing: 0.2, fontVariant: ['tabular-nums'] },
   rowWide: { flexDirection: 'row', alignItems: 'stretch' },
   rowMain: { minWidth: 0, gap: 4, paddingHorizontal: 20, paddingVertical: 16 },
-  rowMainWide: { flex: 1 },
-  rowHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 6 },
+  rowMainWide: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.three, paddingRight: 0 },
+  rowHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6 },
   rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, paddingHorizontal: 20, paddingBottom: 16 },
-  rowActionsWide: { flexDirection: 'column', justifyContent: 'center', alignItems: 'stretch', flexWrap: 'nowrap', paddingLeft: 4, paddingBottom: 0 },
-  strong: { fontWeight: '600' },
+  rowActionsWide: { width: ACTIONS_WIDTH, flexDirection: 'column', justifyContent: 'center', alignItems: 'stretch', flexWrap: 'nowrap', paddingHorizontal: 16, paddingBottom: 0, gap: 4 },
 });

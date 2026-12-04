@@ -12,6 +12,7 @@ import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { type ThemePreference, useAppTheme } from '@/context/theme';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/lib/toast';
 
 const ROLE_LABEL: Record<string, string> = {
   student: 'Student',
@@ -37,7 +38,6 @@ export default function ProfileScreen() {
   const [displayName, setDisplayName] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const role = profile?.role ?? 'student';
   const currentName = savedName ?? profile?.display_name ?? '';
@@ -46,11 +46,11 @@ export default function ProfileScreen() {
   function startEditing() {
     setDisplayName(currentName);
     setSaveError(null);
-    setSaveSuccess(false);
     setEditing(true);
   }
 
   async function handleSave() {
+    if (saving) return;
     if (!displayName.trim()) { setSaveError('Write your name.'); return; }
     if (!profile || !canEdit) { setSaveError('This profile cannot be edited.'); return; }
     setSaveError(null);
@@ -66,9 +66,8 @@ export default function ProfileScreen() {
       setSaveError('Your name was not changed. Try again.');
     } else {
       setSavedName(displayName.trim());
-      setSaveSuccess(true);
       setEditing(false);
-      setTimeout(() => setSaveSuccess(false), 3000);
+      showToast('Name saved', { id: 'profile-name' });
     }
   }
 
@@ -102,7 +101,6 @@ export default function ProfileScreen() {
           </View>
         )}
       </ProfilePhotoEditor>
-      {saveSuccess ? <Notice tone="success" message="Your name was changed." /> : null}
       <View style={[styles.details, { borderTopColor: colors.border }]}>
         <KeyValueRow label="Email" value={profile?.email ?? 'Not recorded'} />
         {role === 'student' ? <KeyValueRow label="Student number" value={profile?.student_number ?? 'Not recorded'} /> : null}

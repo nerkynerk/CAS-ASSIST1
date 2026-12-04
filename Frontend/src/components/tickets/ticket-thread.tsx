@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useState, type Ref } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ActionButton, ARRIVES, Avatar, Notice, TextField } from '@/components/ui/academic-ui';
 import { Fonts, Radius, ReadableWidth, Spacing, TypeScale } from '@/constants/theme';
@@ -71,11 +71,13 @@ export function TicketThread({ messages, viewerId }: { messages: TicketMessage[]
 type StaffAction = 'message' | 'info_request' | 'resolve';
 
 /** What the person viewing can write on this request. */
-export function TicketComposer({ ticketId, status, role, onDone }: {
+export function TicketComposer({ ticketId, status, role, onDone, inputRef }: {
   ticketId: string;
   status: TicketStatus;
   role: 'student' | 'staff';
   onDone: (message: string) => Promise<void>;
+  /** Lets the status card's "Write your reply" put the cursor here. */
+  inputRef?: Ref<TextInput>;
 }) {
   const { colors } = useAppTheme();
   const [draft, setDraft] = useState('');
@@ -121,6 +123,7 @@ export function TicketComposer({ ticketId, status, role, onDone }: {
       <View style={styles.composer}>
         <TextField
           label={status === 'action_required' ? 'Your reply to CAS staff' : 'Message CAS staff'}
+          inputRef={inputRef}
           value={draft}
           onChangeText={setDraft}
           multiline
@@ -145,6 +148,7 @@ export function TicketComposer({ ticketId, status, role, onDone }: {
     <View style={styles.composer}>
       <TextField
         label="Write to the student"
+        inputRef={inputRef}
         value={draft}
         onChangeText={setDraft}
         multiline
@@ -167,7 +171,7 @@ export function TicketComposer({ ticketId, status, role, onDone }: {
         <View style={styles.actions}>
           <ActionButton label="Send message" variant="secondary" size="sm" onPress={() => run('message')} loading={pending === 'message'} disabled={!text || Boolean(pending)} />
           {canRequestInfo ? (
-            <ActionButton label="Request information" size="sm" onPress={() => run('info_request')} loading={pending === 'info_request'} disabled={!text || Boolean(pending)} />
+            <ActionButton label="Request information" variant={status === 'under_evaluation' ? 'primary' : 'secondary'} size="sm" onPress={() => run('info_request')} loading={pending === 'info_request'} disabled={!text || Boolean(pending)} />
           ) : null}
           <ActionButton
             label="Resolve with this response"

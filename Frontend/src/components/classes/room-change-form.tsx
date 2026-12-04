@@ -31,7 +31,8 @@ function endOfDay(date: Date): Date {
 export function RoomChangeForm({ classes, initialClassId, onPublished, onCancel }: {
   classes: ClassSession[];
   initialClassId: string | null;
-  onPublished: (message: string) => void;
+  /** `notified` is false when no enrolled student received it; that outcome must stay on screen. */
+  onPublished: (message: string, notified: boolean) => void;
   onCancel: () => void;
 }) {
   const { colors } = useAppTheme();
@@ -105,7 +106,7 @@ export function RoomChangeForm({ classes, initialClassId, onPublished, onCancel 
     const recipients = (data as { recipients: number }).recipients;
     onPublished(recipients
       ? `Room change for ${classLabel(selected)} published. ${recipients} enrolled student${recipients === 1 ? ' was' : 's were'} notified.`
-      : `Room change for ${classLabel(selected)} published. No students are enrolled in this class in CAS Assist yet, so nobody was notified.`);
+      : `Room change for ${classLabel(selected)} published. No students are enrolled in this class in CAS Assist yet, so nobody was notified.`, recipients > 0);
   }
 
   return (

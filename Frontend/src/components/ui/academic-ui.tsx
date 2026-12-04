@@ -952,11 +952,19 @@ export function TextField({
         {trailing ? <View style={styles.textFieldTrailing}>{trailing}</View> : null}
       </View>
       {error || hint ? (
-        <Text accessibilityLiveRegion={hasError ? 'polite' : 'none'} style={[styles.fieldHint, { color: hasError ? colors.error : colors.textSecondary }]}>
+        <Text accessibilityLiveRegion={hasError ? 'polite' : 'none'} style={[styles.fieldHint, hasError && styles.fieldError, { color: hasError ? colors.error : colors.textSecondary }]}>
           {error ?? hint}
         </Text>
       ) : null}
     </View>
+  );
+}
+
+/** An error shown right under a control that is not a text field, such as a set of choices. */
+export function FieldError({ message }: { message: string }) {
+  const { colors } = useAppTheme();
+  return (
+    <Text accessibilityLiveRegion="polite" style={[styles.fieldHint, styles.fieldError, { color: colors.error }]}>{message}</Text>
   );
 }
 
@@ -1236,6 +1244,7 @@ const styles = StyleSheet.create({
   textFieldInputMultiline: { minHeight: 120, textAlignVertical: 'top' },
   textFieldTrailing: { alignItems: 'center', justifyContent: 'center' },
   fieldHint: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
+  fieldError: { fontWeight: '600' },
   searchShell: { minHeight: 44, borderRadius: Radius.control, borderWidth: 1, paddingLeft: 14, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 42, paddingVertical: 0, fontFamily: Fonts.sans, fontSize: 15, lineHeight: 20 },
   searchClear: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },

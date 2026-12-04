@@ -27,6 +27,7 @@ import { useAuth, type UserProfile } from '@/context/auth';
 import { useAppTheme } from '@/context/theme';
 import { fromLocalInputValue, sameDay, startOfDay, toLocalInputValue } from '@/lib/dates';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/lib/toast';
 
 type Category = 'deadline' | 'add_drop' | 'event' | 'holiday' | 'schedule';
 type Role = UserProfile['role'];
@@ -109,7 +110,6 @@ export default function CalendarScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const grid = useMemo(() => monthGrid(anchor), [anchor]);
 
@@ -145,11 +145,10 @@ export default function CalendarScreen() {
       .update({ state: 'archived' })
       .eq('id', event.id);
     if (archiveError) {
-      setNotice(null);
       setError('That event could not be removed. Your account may not have permission.');
       return;
     }
-    setNotice(`"${event.title}" was removed from the calendar.`);
+    showToast(`"${event.title}" was removed from the calendar.`);
     await load();
   }
 
@@ -183,11 +182,10 @@ export default function CalendarScreen() {
           title="Academic calendar"
           subtitle="Deadlines, add/drop periods, class suspensions and events from the CAS office."
           right={canManage && !composing ? (
-            <ActionButton label="Add event" icon={{ ios: 'calendar.badge.plus', android: 'event', web: 'event' }} onPress={() => { setComposing(true); setNotice(null); }} />
+            <ActionButton label="Add event" icon={{ ios: 'calendar.badge.plus', android: 'event', web: 'event' }} onPress={() => { setComposing(true); }} />
           ) : undefined}
         />
 
-        {notice ? <Notice tone="success" message={notice} /> : null}
         {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
 
         {composing && canManage && profile ? (
@@ -196,7 +194,7 @@ export default function CalendarScreen() {
             onCancel={() => setComposing(false)}
             onCreated={async (title, startsAt) => {
               setComposing(false);
-              setNotice(`"${title}" is now on the calendar.`);
+              showToast(`"${title}" is now on the calendar.`);
               setAnchor(new Date(startsAt.getFullYear(), startsAt.getMonth(), 1));
               setSelected(startOfDay(startsAt));
               await load();

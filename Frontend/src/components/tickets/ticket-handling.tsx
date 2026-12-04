@@ -81,7 +81,7 @@ export function TicketHandlingCard({ ticketId, assignedTo, flagged, viewerId, ca
         <>
           <View style={styles.actions}>
             {assignedTo !== viewerId && viewerId ? (
-              <ActionButton label="Assign to me" size="sm" onPress={() => assign(viewerId)} loading={pending === viewerId} disabled={Boolean(pending)} />
+              <ActionButton label="Assign to me" variant="secondary" size="sm" onPress={() => assign(viewerId)} loading={pending === viewerId} disabled={Boolean(pending)} />
             ) : null}
             <ActionButton label={choosing ? 'Close' : 'Reassign'} variant="secondary" size="sm" onPress={() => setChoosing(value => !value)} disabled={Boolean(pending)} />
             <ActionButton label={flagged ? 'Remove flag' : 'Flag'} variant="ghost" size="sm" onPress={toggleFlag} loading={pending === 'flag'} disabled={Boolean(pending)} />

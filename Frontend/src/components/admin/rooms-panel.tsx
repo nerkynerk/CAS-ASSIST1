@@ -9,6 +9,7 @@ import { useAuth } from '@/context/auth';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/lib/toast';
 
 import { PanelLoading, PanelScroll, panelStyles } from './panel';
 
@@ -40,7 +41,6 @@ export function RoomsPanel() {
   const canUpdate = profile?.hasActiveCasAccess === true;
   const [rooms, setRooms] = useState<Room[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'active' | 'retired' | 'all'>('active');
   const [adding, setAdding] = useState<RoomDraft>(EMPTY_ROOM);
@@ -80,7 +80,7 @@ export function RoomsPanel() {
     });
     setSaving(null);
     if (saveError) { setFormError({ at, message: describeError(saveError, 'The room was not saved. Try again.') }); return; }
-    setNotice(done);
+    showToast(done);
     if (at === ADD) setAdding(EMPTY_ROOM);
     else setOpenRow(null);
     await load();
@@ -88,7 +88,6 @@ export function RoomsPanel() {
 
   return (
     <PanelScroll onRefresh={load}>
-      {notice ? <Notice tone="success" message={notice} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
       {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void load(); } }} /> : null}
 
       {canUpdate ? (

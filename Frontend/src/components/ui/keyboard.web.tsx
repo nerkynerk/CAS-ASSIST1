@@ -6,7 +6,11 @@ export function KeyboardRoot({ children }: { children: ReactNode }) {
   return children;
 }
 
-export function KeyboardScrollView({ bottomOffset: _bottomOffset, ...props }: ScrollViewProps & { bottomOffset?: number }) {
+/**
+ * keyboardDismissMode is dropped: on web, "on-drag" blurs the focused field on every scroll,
+ * including the browser's own scroll that brings a newly focused field into view.
+ */
+export function KeyboardScrollView({ bottomOffset: _bottomOffset, keyboardDismissMode: _dismissMode, ...props }: ScrollViewProps & { bottomOffset?: number }) {
   return <ScrollView keyboardShouldPersistTaps="handled" {...props} />;
 }
 

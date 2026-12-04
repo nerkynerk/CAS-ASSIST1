@@ -456,3 +456,16 @@ The frame, colours, type and shapes above stay. This pass settles how screens ar
 - **Accessibility on web:** use `aria-*` props (React Native Web ignores `accessibilityState`). Controls are never nested.
 
 Change report: `docs/reviewer/INTERFACE_PASS_WEB_UI.md`.
+
+### Workflow clarity pass — 2026-12-04 (refines the interface pass)
+
+Every request screen answers three questions: what can I do here, what stage is my request in, and who acts next. The frame, colours, type and shapes above stay.
+
+- **Who acts next:** `nextStep()` in `lib/tickets.ts` derives it from the status, the same rule as the queue's `awaiting` column. `NextStepLine` (`components/tickets/next-step.tsx`) shows it as text first: "Your turn", "With CAS staff", "Staff to act", "With the student" or "Completed". The icon and colour only repeat the words. Rows use the compact line; the request page uses `prominent` with a note.
+- **Request rows:** the REQ number and the status badge lead each row, then the type, one line of the description, the next step and the dates. The staff queue at 1200 px and wider is a table with Request, Type and student, Stage, Next step and actions columns. Narrower, it stacks the same fields.
+- **One primary action per screen:** on the request page the primary action sits under the next step: Start evaluation (staff, Submitted), Write your reply (student, Action Required) or Request information (staff, Under Evaluation). Other actions are secondary or ghost.
+- **Toasts:** `showToast()` from `lib/toast` (`sonner` on web, `sonner-native` on phones, mounted once by `ToastRoot`). Toasts are used only after the API confirms a change, for a short confirmation: a short title in sentence case plus an optional description. Give an `id` (for example `ticket-<id>`) so repeats replace each other. The changed record must still show the new state after the toast goes. Warnings, partial results (a room change that reached nobody) and instructions stay on the page as a `Notice`. On phones a toast is also announced to screen readers.
+- **Form errors:** each invalid field shows its own message under it (`TextField error`, or `FieldError` under choices). A summary Notice above the submit button says nothing was sent and that entries are kept. Focus moves to the first invalid text field. Submits are guarded so a double press sends once.
+- **Web scrolling:** the web `KeyboardScrollView` ignores `keyboardDismissMode`, because on web "on-drag" removes focus from the field on every scroll.
+
+Change report: `docs/reviewer/UI_UX_TICKET_WORKFLOW.md`.

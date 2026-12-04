@@ -253,3 +253,12 @@ The user asked for the interface to follow three dashboard references and to use
 - **Check new screens with hosted-shaped data:** announcements contain blank lines, rooms have no description, and the FAQ has eleven topics. Sample data did not show these layouts.
 - **Not deleted, waiting for approval:** `components/dashboard/dashboard-primitives.tsx` is unused.
 - **Source rollback:** nothing is committed, so `git checkout` would also discard earlier sessions' work. The source as it was before this pass is stored with the Vercel deployment `dpl_5g9jwYrxJzjoGFbyBqakPMK78Ait`.
+
+## 22. Workflow clarity pass and toasts — 2026-12-04
+
+`[OWNER REQUEST]` Make each screen show what the user can do, their request's status and who acts next, on the website and the phone app. Frontend only. Report: `docs/reviewer/UI_UX_TICKET_WORKFLOW.md`. Rules: `DESIGN.md`, "Workflow clarity pass — 2026-12-04".
+
+- **Styling stack kept:** the brief asked for shadcn/ui on web and React Native Reusables on phones. Both need a Tailwind-based styling stack (Tailwind on web, NativeWind or Uniwind on phones), which this StyleSheet app does not have. The owner asked for "whichever produces the desired outcome", so the existing StyleSheet kit stays and the shadcn look comes from it. Only `sonner` (web) and `sonner-native` (phones) were added.
+- **Branch:** `feat/ui-ux-ticket-workflow`, from `octup/safe-enhancements` at `b4b9ea8`. Not committed.
+- **Web defect found and fixed:** on web, `keyboardDismissMode="on-drag"` removed focus from the field being typed in whenever the page scrolled (document request and room-change forms).
+- **Device checks still owed:** keyboard covering the submit button, how sonner-native looks and swipes, safe areas, large text and screen-reader announcements on a real phone.

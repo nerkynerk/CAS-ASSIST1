@@ -23,6 +23,7 @@ import { requestPushDelivery } from '@/lib/notifications';
 import { supabase } from '@/lib/supabase';
 import { DocumentRequestThread } from '@/components/documents/document-thread';
 import { formatDateTime } from '@/lib/tickets';
+import { showToast } from '@/lib/toast';
 
 import { PanelLoading, PanelScroll, panelStyles } from './panel';
 
@@ -89,7 +90,6 @@ export function DocumentRequestsPanel() {
   const canUpdate = profile?.hasActiveCasAccess === true;
   const [docs, setDocs] = useState<DocRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('open');
   const [search, setSearch] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -147,13 +147,12 @@ export function DocumentRequestsPanel() {
     requestPushDelivery();
     setNotes(current => ({ ...current, [doc.id]: '' }));
     setNoteOpen(false);
-    setNotice(`Request moved to ${STATUS[to]?.label.toLowerCase() ?? to}. The student was notified.`);
+    showToast(`Request moved to ${STATUS[to]?.label.toLowerCase() ?? to}. The student was notified.`);
     await load();
   }
 
   return (
     <PanelScroll onRefresh={load}>
-      {notice ? <Notice tone="success" message={notice} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
       {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void load(); } }} /> : null}
       <View style={panelStyles.toolbar}>
         <SearchField value={search} onChangeText={setSearch} placeholder="Search student, document or purpose" label="Search document requests" style={panelStyles.search} />

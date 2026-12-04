@@ -27,6 +27,7 @@ import { describeError } from '@/lib/errors';
 import { audienceLabel, audienceSummary } from '@/lib/roles';
 import { supabase } from '@/lib/supabase';
 import { formatDateTime } from '@/lib/tickets';
+import { showToast } from '@/lib/toast';
 
 import { PanelLoading, PanelScroll, panelStyles } from './panel';
 
@@ -128,7 +129,6 @@ export function KnowledgePanel() {
   const sideBySide = width >= 1160;
   const [docs, setDocs] = useState<KnowledgeDocument[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('in_use');
   const [search, setSearch] = useState('');
   // The draft stays set while its form closes; `draftOpen` says whether it is showing.
@@ -195,9 +195,11 @@ export function KnowledgePanel() {
     try {
       if (draft.id) await apiPut(`/api/admin/knowledge/${draft.id}`, body);
       else await apiPost('/api/admin/knowledge', body);
-      setNotice(draft.id
-        ? 'Saved as a new version. If the content changed, an approved official document returns to draft until approved again.'
-        : 'Document saved as a draft. Approve it to use it for answers.');
+      showToast(draft.id ? 'Saved as a new version' : 'Saved as a draft', {
+        description: draft.id
+          ? 'If the content changed, an approved document returns to draft until approved again.'
+          : 'Approve it to use it for answers.',
+      });
       editDraft(null);
       await load();
     } catch (cause) {
@@ -212,7 +214,7 @@ export function KnowledgePanel() {
     setError(null);
     try {
       await apiPost(`/api/admin/knowledge/${doc.id}/status`, { status });
-      setNotice(`${doc.title}: ${STATUS_BADGE[status].label.toLowerCase()}.`);
+      showToast(`${doc.title}: ${STATUS_BADGE[status].label.toLowerCase()}.`);
       await load();
     } catch (cause) {
       setError(describeError(cause, 'The status was not changed. Try again.'));
@@ -266,7 +268,6 @@ export function KnowledgePanel() {
 
   return (
     <PanelScroll onRefresh={load}>
-      {notice ? <Notice tone="success" message={notice} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
       {error ? <Notice tone="error" message={error} /> : null}
 
       <View style={sideBySide ? styles.columns : styles.stack}>

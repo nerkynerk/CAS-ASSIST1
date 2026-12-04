@@ -4,6 +4,7 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -34,9 +35,11 @@ import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
 import { requestPushDelivery } from '@/lib/notifications';
 import { supabase } from '@/lib/supabase';
-import { STATUS_MEANING, STATUS_MEANING_STAFF, formatDateTime, isTicketStatus, requestReference, statusLabel } from '@/lib/tickets';
+import { formatDateTime, isTicketStatus, requestReference, statusLabel } from '@/lib/tickets';
+import { showToast } from '@/lib/toast';
 
 import { TicketAttachments } from './attachment-list';
+import { NextStepLine } from './next-step';
 import { TicketCategoryPicker, useTicketCategories } from './ticket-category-picker';
 import { TicketHandlingCard } from './ticket-handling';
 import { TicketOutcomeCard, type TicketOutcome } from './ticket-outcome';
@@ -82,10 +85,10 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [filesVersion, setFilesVersion] = useState(0);
   const fetchRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  const replyRef = useRef<TextInput>(null);
 
   const userId = profile?.id ?? session?.user.id;
   const canManage = profile?.role === 'staff' || profile?.role === 'super_admin';
@@ -152,9 +155,10 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
     else router.replace(canManage ? '/admin' : '/tickets');
   }
 
+  /** Called after the server confirmed a change. The status card shows the new stage once reloaded. */
   async function afterAction(message: string) {
     setActionError(null);
-    setActionMessage(message);
+    if (ticketId) showToast(message, { id: `ticket-${ticketId}` });
     await fetchTicket();
   }
 
@@ -204,29 +208,47 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
   const resolved = status === 'resolved';
   const canStudentWrite = isOwner && profile?.hasActiveCasAccess === true;
   const latestRequest = [...messages].reverse().find(message => message.kind === 'info_request');
+  const lastMessageRole = messages[messages.length - 1]?.author_role ?? null;
+  const studentMustReply = isOwner && status === 'action_required';
 
   const mainColumn = (
     <View style={[styles.column, wide && styles.mainColumnWide]}>
       {isOwner ? <VisitCallCard ticketId={ticket.id} showLink={false} /> : null}
+      {/* Stage, who acts next and the one action that moves the request on, ahead of everything else. */}
       <SurfaceCard style={styles.stageCard}>
         <View style={styles.stageHead}>
           <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>Current stage</Text>
           <Text style={[styles.stamp, { color: colors.textSecondary }]}>Updated {formatRelative(ticket.updated_at)}</Text>
         </View>
         <LifecycleRail status={ticket.status} />
-        {status ? <Text style={[styles.stageMeaning, { color: colors.text }]}>{(canManage ? STATUS_MEANING_STAFF : STATUS_MEANING)[status]}</Text> : null}
-        {canUpdate && status === 'submitted' ? (
-          <ActionButton label="Start evaluation" icon={{ ios: 'play', android: 'arrow_forward', web: 'arrow_forward' }} onPress={startEvaluation} loading={starting} style={styles.inlineAction} />
-        ) : null}
+        <View style={[styles.nextStep, { borderTopColor: colors.border }]}>
+          <NextStepLine status={ticket.status} viewer={canManage ? 'staff' : 'student'} lastMessageRole={lastMessageRole} prominent />
+          {studentMustReply && latestRequest ? (
+            <View style={[styles.asked, { backgroundColor: colors.warningBg }]}>
+              <Text style={[styles.askedLabel, { color: colors.warning }]}>CAS staff asked</Text>
+              <Text style={[styles.askedText, { color: colors.text }]} selectable>{latestRequest.body}</Text>
+            </View>
+          ) : null}
+          {canUpdate && status === 'submitted' ? (
+            <ActionButton label="Start evaluation" icon={{ ios: 'play', android: 'arrow_forward', web: 'arrow_forward' }} onPress={startEvaluation} loading={starting} style={styles.inlineAction} />
+          ) : studentMustReply && canStudentWrite ? (
+            <ActionButton
+              label="Write your reply"
+              icon={{ ios: 'square.and.pencil', android: 'edit_note', web: 'edit_note' }}
+              onPress={() => replyRef.current?.focus()}
+              style={styles.inlineAction}
+            />
+          ) : canUpdate && status === 'under_evaluation' ? (
+            <ActionButton
+              label="Write to the student"
+              variant="secondary"
+              icon={{ ios: 'square.and.pencil', android: 'edit_note', web: 'edit_note' }}
+              onPress={() => replyRef.current?.focus()}
+              style={styles.inlineAction}
+            />
+          ) : null}
+        </View>
       </SurfaceCard>
-
-      {isOwner && status === 'action_required' ? (
-        <Notice
-          tone="warning"
-          title="CAS staff needs more information from you"
-          message={latestRequest ? `“${latestRequest.body}” Reply below; your request returns to staff as soon as you send it.` : 'Reply below; your request returns to staff as soon as you send it.'}
-        />
-      ) : null}
 
       <SurfaceCard style={styles.bodyCard}>
         <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>{isOwner ? 'What you submitted' : 'Student’s concern'}</Text>
@@ -242,7 +264,7 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
         </View>
         <TicketThread messages={messages} viewerId={userId} />
         {status && !resolved && (canStudentWrite || canUpdate) ? (
-          <TicketComposer ticketId={ticket.id} status={status} role={canStudentWrite ? 'student' : 'staff'} onDone={afterAction} />
+          <TicketComposer ticketId={ticket.id} status={status} role={canStudentWrite ? 'student' : 'staff'} onDone={afterAction} inputRef={replyRef} />
         ) : null}
         {resolved ? (
           <TicketOutcomeCard
@@ -363,12 +385,11 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
           {canManage && ticket.flagged ? <StatusBadge label="Flagged" tone="warning" /> : null}
         </View>
 
-        {created === '1' ? <Notice tone="success" message={`Request ${reference} submitted. Current status: Submitted. You will be notified when it changes.`} /> : null}
+        {/* "Request submitted" arrives as a toast from the form; anything still to do stays here. */}
         {created === 'existing' ? <Notice tone="info" message={`This request was already submitted, so it was not sent twice. It is ${reference}.`} /> : null}
         {uploadFailed > 0 ? (
           <Notice tone="warning" message={`${uploadFailed} file${uploadFailed === 1 ? ' was' : 's were'} not attached. Attach ${uploadFailed === 1 ? 'it' : 'them'} again under Files.`} />
         ) : null}
-        {actionMessage ? <Notice tone="success" message={actionMessage} action={{ label: 'Dismiss', onPress: () => setActionMessage(null) }} /> : null}
         {actionError ? <Notice tone="error" message={actionError} /> : null}
 
         <View style={[styles.columns, wide && styles.columnsWide]}>
@@ -512,8 +533,11 @@ const styles = StyleSheet.create({
   sideColumn: { flex: 0.6 },
   stageCard: { gap: Spacing.three, padding: Spacing.four },
   stageHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  stageMeaning: { fontFamily: Fonts.sans, fontSize: TypeScale.control, lineHeight: 24 },
-  inlineAction: { alignSelf: 'flex-start' },
+  nextStep: { gap: Spacing.three, paddingTop: Spacing.three, borderTopWidth: 1 },
+  asked: { borderRadius: Radius.control, paddingHorizontal: 14, paddingVertical: 10, gap: 2, marginLeft: 48 },
+  askedLabel: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18, fontWeight: '600' },
+  askedText: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 23, maxWidth: ReadableWidth },
+  inlineAction: { alignSelf: 'flex-start', marginLeft: 48 },
   stamp: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
   bodyCard: { gap: Spacing.two, padding: Spacing.four },
   cardTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.section, lineHeight: 25, fontWeight: '600' },

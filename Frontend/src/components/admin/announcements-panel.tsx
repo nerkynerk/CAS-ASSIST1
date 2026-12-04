@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View, type TextInput } from 'react-native';
 
 import DateTimeField from '@/components/ui/date-time-field';
 import {
@@ -27,6 +27,7 @@ import { requestPushDelivery } from '@/lib/notifications';
 import { audienceSummary } from '@/lib/roles';
 import { supabase } from '@/lib/supabase';
 import { formatDateTime } from '@/lib/tickets';
+import { showToast } from '@/lib/toast';
 
 import { PanelLoading, PanelScroll, panelStyles } from './panel';
 
@@ -80,7 +81,10 @@ export function AnnouncementsPanel() {
   const [expiresAt, setExpiresAt] = useState(() => toLocalInputValue(new Date(Date.now() + 7 * 86_400_000)));
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [bodyError, setBodyError] = useState<string | null>(null);
+  const titleRef = useRef<TextInput>(null);
+  const bodyRef = useRef<TextInput>(null);
   const [items, setItems] = useState<AnnouncementRow[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ListFilter>('current');
@@ -115,7 +119,14 @@ export function AnnouncementsPanel() {
   async function publish() {
     if (!canUpdate || saving || !profile) return;
     setFormError(null);
-    if (title.trim().length < 4 || body.trim().length < 10) { setFormError('Write a title and a message of at least 10 characters.'); return; }
+    const shortTitle = title.trim().length < 4 ? 'Write a title of at least 4 characters.' : null;
+    const shortBody = body.trim().length < 10 ? 'Write a message of at least 10 characters.' : null;
+    setTitleError(shortTitle);
+    setBodyError(shortBody);
+    if (shortTitle || shortBody) {
+      (shortTitle ? titleRef : bodyRef).current?.focus();
+      return;
+    }
     const start = schedule === 'now' ? new Date() : fromLocalInputValue(publishAt);
     if (!start) { setFormError('Enter when the announcement should be published.'); return; }
     const end = hasExpiry ? fromLocalInputValue(expiresAt) : null;
@@ -136,7 +147,7 @@ export function AnnouncementsPanel() {
     setSaving(false);
     if (error) { setFormError(describeError(error, 'The announcement was not published. Try again.')); return; }
     setTitle(''); setBody(''); setAudience('all'); setPriority('normal'); setPinned(false); setRequiresAck(false); setSchedule('now'); setHasExpiry(false);
-    setNotice(schedule === 'now' ? 'Announcement published.' : `Announcement scheduled for ${formatDateTime(start.toISOString())}.`);
+    showToast(schedule === 'now' ? 'Announcement published.' : `Announcement scheduled for ${formatDateTime(start.toISOString())}.`);
     if (schedule === 'now') requestPushDelivery();
     await load();
   }
@@ -147,20 +158,37 @@ export function AnnouncementsPanel() {
     const { error } = await supabase.from('announcements').update({ ...changes, updated_at: new Date().toISOString() }).eq('id', item.id);
     setBusyId(null);
     if (error) { setListError(describeError(error, 'The announcement was not changed. Try again.')); return; }
-    setNotice(done);
+    showToast(done);
     await load();
   }
 
   return (
     <PanelScroll onRefresh={load}>
-      {notice ? <Notice tone="success" message={notice} action={{ label: 'Dismiss', onPress: () => setNotice(null) }} /> : null}
 
       <View style={sideBySide ? styles.columns : styles.stack}>
         {canUpdate ? (
           <SurfaceCard style={[styles.composer, sideBySide && styles.composerWide]}>
             <SectionHeader title="New announcement" description="Appears on the dashboards of the audience you choose." />
-            <TextField label="Title" value={title} onChangeText={setTitle} maxLength={120} placeholder="e.g. Advising week schedule" />
-            <TextField label="Message" value={body} onChangeText={setBody} multiline maxLength={2000} hint={`${body.length}/2000 characters`} placeholder="What students, faculty or staff need to know and do." />
+            <TextField
+              label="Title"
+              value={title}
+              onChangeText={value => { setTitle(value); if (value.trim().length >= 4) setTitleError(null); }}
+              maxLength={120}
+              placeholder="e.g. Advising week schedule"
+              inputRef={titleRef}
+              error={titleError ?? undefined}
+            />
+            <TextField
+              label="Message"
+              value={body}
+              onChangeText={value => { setBody(value); if (value.trim().length >= 10) setBodyError(null); }}
+              multiline
+              maxLength={2000}
+              hint={`${body.length}/2000 characters`}
+              placeholder="What students, faculty or staff need to know and do."
+              inputRef={bodyRef}
+              error={bodyError ?? undefined}
+            />
             <View style={styles.field}>
               <Text style={[panelStyles.filterLabel, { color: colors.navy }]}>Audience</Text>
               <FilterChips label="Audience" value={audience} onChange={setAudience} options={[
@@ -184,6 +212,7 @@ export function AnnouncementsPanel() {
               <CheckField label="Set an end date" checked={hasExpiry} onChange={setHasExpiry} />
             </View>
             {hasExpiry ? <DateTimeField label="Remove after" value={expiresAt} onChange={setExpiresAt} /> : null}
+            {titleError || bodyError ? <Notice tone="error" message="Not published yet. Fix the fields marked above; everything you entered is kept." /> : null}
             {formError ? <Notice tone="error" message={formError} /> : null}
             <ActionButton label={schedule === 'now' ? 'Publish announcement' : 'Schedule announcement'} onPress={publish} loading={saving} style={styles.publish} />
           </SurfaceCard>

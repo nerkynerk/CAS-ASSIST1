@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import RoleGuard from '@/components/role-guard';
 import { TicketCategoryPicker, readCategorySuggestion, useTicketCategories } from '@/components/tickets/ticket-category-picker';
-import { ARRIVES, AcademicIcon, ActionButton, INTERACTIVE_TRANSITION, Notice, TextField, fieldWell, heading, material } from '@/components/ui/academic-ui';
+import { ARRIVES, AcademicIcon, ActionButton, FieldError, INTERACTIVE_TRANSITION, Notice, TextField, fieldWell, heading, material } from '@/components/ui/academic-ui';
 import { BackHeader } from '@/components/ui/back-header';
 import { Disclosure } from '@/components/ui/disclosure';
 import { KeyboardSafeView } from '@/components/ui/keyboard';
@@ -29,6 +29,7 @@ import { apiPost } from '@/lib/api';
 import { describeError } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
 import { requestReference } from '@/lib/tickets';
+import { showToast } from '@/lib/toast';
 
 type AnswerStatus = 'answered' | 'insufficient' | 'out_of_scope' | 'decision_request';
 
@@ -356,6 +357,7 @@ function EscalationSheet({ message, maxHeight, onCancel, onEscalated }: {
   const [suggestionNote, setSuggestionNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
 
   async function suggest() {
     if (question.trim().length < 3 || suggesting) return;
@@ -363,7 +365,7 @@ function EscalationSheet({ message, maxHeight, onCancel, onEscalated }: {
     setSuggestionNote(null);
     try {
       const suggestion = readCategorySuggestion(await apiPost('/api/ai/classify', { text: question.slice(0, 800) }), labelOf);
-      setCategory(suggestion.code);
+      chooseCategory(suggestion.code);
       setSuggestionNote(suggestion.uncertain
         ? 'Not sure, so it chose Others. Change it if another type fits better.'
         : `Suggested ${suggestion.label}. ${suggestion.explanation}`);
@@ -374,15 +376,22 @@ function EscalationSheet({ message, maxHeight, onCancel, onEscalated }: {
     }
   }
 
+  function chooseCategory(value: string) {
+    setCategory(value);
+    setCategoryError(null);
+  }
+
   async function send() {
+    if (sending || !message.response) return;
     setError(null);
-    if (!message.response) return;
-    if (!category) { setError('Choose a request type.'); return; }
+    if (!category) { setCategoryError('Choose a request type.'); return; }
     setSending(true);
     try {
       const result = await apiPost<{ id: string }>('/api/ai/escalate', { queryId: message.response.queryId, category, details: details.trim() });
       const { data } = await supabase.from('advising_ticket_pipeline').select('id, reference_no').eq('id', result.id).maybeSingle();
-      onEscalated(message, { id: result.id, label: requestReference((data as { id: string; reference_no: number | null } | null) ?? { id: result.id }) });
+      const label = requestReference((data as { id: string; reference_no: number | null } | null) ?? { id: result.id });
+      onEscalated(message, { id: result.id, label });
+      showToast('Sent to CAS staff', { description: `${label} is now Submitted. You will be notified when it changes.`, id: `ticket-${result.id}` });
     } catch (cause) {
       setError(describeError(cause, 'Your request was not sent. Try again; your text is kept.'));
     } finally {
@@ -405,7 +414,8 @@ function EscalationSheet({ message, maxHeight, onCancel, onEscalated }: {
         <ActionButton label="Suggest a type" size="sm" variant="ghost" icon={{ ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' }} onPress={suggest} loading={suggesting} />
       </View>
       {suggestionNote ? <Text accessibilityLiveRegion="polite" style={[styles.sheetHint, { color: colors.textSecondary }]}>{suggestionNote}</Text> : null}
-      <TicketCategoryPicker value={category} onChange={setCategory} disabled={sending} />
+      <TicketCategoryPicker value={category} onChange={chooseCategory} disabled={sending} />
+      {categoryError ? <FieldError message={categoryError} /> : null}
       {error ? <Notice tone="error" message={error} /> : null}
       <View style={styles.sheetActions}>
         <ActionButton label="Cancel" variant="secondary" onPress={onCancel} disabled={sending} />

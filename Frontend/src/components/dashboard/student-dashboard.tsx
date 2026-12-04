@@ -6,6 +6,7 @@ import { MyClassesCard, RoomChangeSlip } from '@/components/classes/my-classes-c
 import { DashboardNotices, fetchDashboardNotices, type DashboardNotice } from '@/components/dashboard/dashboard-notices';
 import { OfficeStatus } from '@/components/office-status';
 import { VisitCallCard } from '@/components/visits/visit-call-card';
+import { NextStepLine } from '@/components/tickets/next-step';
 import { QueueEstimateCard } from '@/components/tickets/queue-estimate-card';
 import { useTicketCategories } from '@/components/tickets/ticket-category-picker';
 import {
@@ -32,7 +33,7 @@ import { fetchMyClasses, type ClassSession, type RoomChange } from '@/lib/classe
 import { dayGreeting } from '@/lib/dates';
 import { describeError } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
-import { STATUS_MEANING, isTicketStatus, requestReference } from '@/lib/tickets';
+import { requestReference } from '@/lib/tickets';
 
 interface ActiveTicket {
   id: string;
@@ -211,9 +212,9 @@ export default function StudentDashboard() {
       ) : null}
 
       <View style={screenStyles.section}>
-        <SectionHeader title="Your Open Requests" action="All Requests" onAction={() => router.navigate('/tickets')} />
+        <SectionHeader title="Your open requests" action="All requests" onAction={() => router.navigate('/tickets')} />
         {loading ? (
-          <SurfaceCard style={styles.listCard}><SkeletonRows rows={2} label="Loading your Requests" /></SurfaceCard>
+          <SurfaceCard style={styles.listCard}><SkeletonRows rows={2} label="Loading your requests" /></SurfaceCard>
         ) : failed.tickets ? (
           <Text style={[styles.quiet, { color: colors.textSecondary }]}>Your requests could not be loaded.</Text>
         ) : openRequests.length === 0 ? (
@@ -221,7 +222,7 @@ export default function StudentDashboard() {
             title="No open requests"
             message={active ? 'Submit an advising concern from here instead of lining up at the CAS office.' : 'Your previous requests remain available in My requests.'}
             icon={{ ios: 'tray', android: 'inbox', web: 'inbox' }}
-            action={active ? { label: 'Start a Request', onPress: compose } : undefined}
+            action={active ? { label: 'Start a request', onPress: compose } : undefined}
           />
         ) : (
           <ListCard>
@@ -238,13 +239,7 @@ export default function StudentDashboard() {
                   </View>
                   <View style={railBeside ? styles.requestRail : null}><LifecycleRail status={ticket.status} /></View>
                 </View>
-                {isTicketStatus(ticket.status) ? (
-                  <Text style={[styles.requestMeaning, { color: ticket.status === 'action_required' ? colors.warning : colors.textSecondary }, ticket.status === 'action_required' && styles.requestMeaningUrgent]}>
-                    {ticket.status === 'action_required'
-                      ? 'CAS staff asked for more information. Your request stays on hold until you reply.'
-                      : STATUS_MEANING[ticket.status]}
-                  </Text>
-                ) : null}
+                <NextStepLine status={ticket.status} viewer="student" />
               </Pressable>
             ))}
           </ListCard>
@@ -284,13 +279,13 @@ export default function StudentDashboard() {
       </View>
 
       <View style={screenStyles.section}>
-        <SectionHeader title="Find an Answer" action="All Services" onAction={() => router.navigate('/services' as Href)} />
+        <SectionHeader title="Find an answer" action="All services" onAction={() => router.navigate('/services' as Href)} />
         <SearchField
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={searchAnswers}
-          placeholder="Search CAS Procedures"
-          label="Search CAS Procedures and Answers"
+          placeholder="Search CAS procedures"
+          label="Search CAS procedures and answers"
         />
       </View>
     </View>
@@ -320,7 +315,7 @@ export default function StudentDashboard() {
                 <ActionButton label="New request" variant="secondary" icon={{ ios: 'plus', android: 'add', web: 'add' }} onPress={compose} />
               </>
             ) : (
-              <ActionButton label="New Request" icon={{ ios: 'plus', android: 'add', web: 'add' }} onPress={compose} />
+              <ActionButton label="New request" icon={{ ios: 'plus', android: 'add', web: 'add' }} onPress={compose} />
             )
           ) : undefined}
         />
@@ -360,8 +355,6 @@ const styles = StyleSheet.create({
   requestRail: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
   requestRef: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
   requestTitle: { fontFamily: Fonts.display, fontSize: 19, lineHeight: 25, fontWeight: '600', letterSpacing: -0.3 },
-  requestMeaning: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
-  requestMeaningUrgent: { fontWeight: '600' },
   dateRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12 },
   dateCopy: { flex: 1, minWidth: 0, gap: 1 },
   dateTitle: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600' },

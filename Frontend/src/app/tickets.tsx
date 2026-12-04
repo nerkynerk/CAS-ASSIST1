@@ -5,6 +5,7 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
   type PressableStateCallbackType,
@@ -13,12 +14,14 @@ import {
 import RoleGuard from '@/components/role-guard';
 import { VisitCallCard } from '@/components/visits/visit-call-card';
 import { AttachmentPickerList } from '@/components/tickets/attachment-list';
+import { NextStepLine } from '@/components/tickets/next-step';
 import { QueueEstimateCard } from '@/components/tickets/queue-estimate-card';
 import { TicketCategoryPicker, readCategorySuggestion, useTicketCategories, type CategorySuggestion } from '@/components/tickets/ticket-category-picker';
 import {
   AcademicIcon,
   ActionButton,
   EmptyState,
+  FieldError,
   FilterChips,
   ListCard,
   Notice,
@@ -45,6 +48,7 @@ import { describeError } from '@/lib/errors';
 import type { PickedFile } from '@/lib/file-picker-types';
 import { randomUuid } from '@/lib/ids';
 import { supabase } from '@/lib/supabase';
+import { showToast } from '@/lib/toast';
 import { ACTIVE_TICKET_STATUSES, TICKET_STATUSES, requestReference, statusLabel, type TicketStatus } from '@/lib/tickets';
 
 interface Ticket {
@@ -69,6 +73,7 @@ function isActiveStatus(status: string) {
   return (ACTIVE_TICKET_STATUSES as readonly string[]).includes(status);
 }
 
+/** One request: its number and stage first, then the type, then who acts next. */
 function RequestRow({ ticket, label, onPress }: { ticket: Ticket; label: string; onPress: () => void }) {
   const { colors } = useAppTheme();
   return (
@@ -78,16 +83,15 @@ function RequestRow({ ticket, label, onPress }: { ticket: Ticket; label: string;
       style={(state: PressableStateCallbackType & { hovered?: boolean }) => [styles.row, rowFeedback(colors, state)]}>
       <View style={styles.rowMain}>
         <View style={styles.rowHead}>
-          <Text {...heading(2)} style={[styles.rowTitle, { color: colors.navy }]} numberOfLines={1}>{label}</Text>
+          <Text style={[styles.rowRef, { color: colors.navy }]}>{requestReference(ticket)}</Text>
           <TicketStatusBadge status={ticket.status} />
         </View>
-        <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>
-          {requestReference(ticket)}, submitted {formatRelative(ticket.created_at)}{ticket.updated_at !== ticket.created_at ? `, updated ${formatRelative(ticket.updated_at)}` : ''}
+        <Text {...heading(2)} style={[styles.rowTitle, { color: colors.navy }]} numberOfLines={1}>{label}</Text>
+        <Text style={[styles.rowDescription, { color: colors.textSecondary }]} numberOfLines={1}>{ticket.description}</Text>
+        <NextStepLine status={ticket.status} viewer="student" />
+        <Text style={[styles.rowMeta, { color: colors.textTertiary }]}>
+          Submitted {formatRelative(ticket.created_at)}{ticket.updated_at !== ticket.created_at ? `, updated ${formatRelative(ticket.updated_at)}` : ''}
         </Text>
-        <Text style={[styles.rowDescription, { color: colors.textSecondary }]} numberOfLines={2}>{ticket.description}</Text>
-        {ticket.status === 'action_required' ? (
-          <Text style={[styles.rowUrgent, { color: colors.warning }]}>CAS staff asked for more information. Open it to reply.</Text>
-        ) : null}
       </View>
       <AcademicIcon name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} color={colors.textTertiary} size={18} />
     </Pressable>
@@ -113,6 +117,8 @@ function NewRequestForm({ onCancel, onSubmitted }: {
   const [files, setFiles] = useState<PickedFile[]>([]);
   const [submitting, setSubmitting] = useState<'creating' | 'uploading' | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<CategorySuggestion | null>(null);
   const [suggestionError, setSuggestionError] = useState(false);
   const [classifying, setClassifying] = useState(false);
@@ -120,14 +126,23 @@ function NewRequestForm({ onCancel, onSubmitted }: {
   // One key per draft: a retried submission returns the request already created
   // instead of creating a second one (FR-22, review L1).
   const idempotencyKey = useRef(randomUuid());
+  // Blocks a second press that lands before the busy state renders.
+  const inFlight = useRef(false);
+  const descriptionRef = useRef<TextInput>(null);
   const trimmed = description.trim();
 
   function editDescription(text: string) {
     requestId.current += 1;
     setDescription(text);
+    setDescriptionError(null);
     setSuggestion(null);
     setSuggestionError(false);
     setClassifying(false);
+  }
+
+  function chooseCategory(code: string) {
+    setCategory(code);
+    setCategoryError(null);
   }
 
   async function suggestCategory() {
@@ -147,11 +162,17 @@ function NewRequestForm({ onCancel, onSubmitted }: {
   }
 
   async function submit() {
-    if (!profile?.hasActiveCasAccess || submitting) return;
+    if (!profile?.hasActiveCasAccess || submitting || inFlight.current) return;
     setFormError(null);
-    if (trimmed.length < 10) { setFormError('Describe your concern in at least 10 characters so staff can act on it.'); return; }
-    if (!category) { setFormError('Choose a request type.'); return; }
+    // Every problem shows beside its own field at once; the entered text stays.
+    const nextDescriptionError = trimmed.length < 10 ? 'Describe your concern in at least 10 characters so staff can act on it.' : null;
+    const nextCategoryError = category ? null : 'Choose a request type.';
+    setDescriptionError(nextDescriptionError);
+    setCategoryError(nextCategoryError);
+    if (nextDescriptionError) descriptionRef.current?.focus();
+    if (nextDescriptionError || nextCategoryError) return;
 
+    inFlight.current = true;
     setSubmitting('creating');
     const { data, error } = await supabase.rpc('create_advising_ticket', {
       p_category: category,
@@ -159,6 +180,7 @@ function NewRequestForm({ onCancel, onSubmitted }: {
       p_idempotency_key: idempotencyKey.current,
     });
     if (error || !data) {
+      inFlight.current = false;
       setSubmitting(null);
       setFormError(describeError(error, 'Your request was not submitted. Try again; your text is kept here.'));
       return;
@@ -186,6 +208,7 @@ function NewRequestForm({ onCancel, onSubmitted }: {
         <SectionHeader title="1. Describe your concern" description="English, Filipino or Taglish. Include subject codes, terms and what you need from CAS." />
         <TextField
           label="Details"
+          inputRef={descriptionRef}
           value={description}
           onChangeText={editDescription}
           multiline
@@ -193,6 +216,7 @@ function NewRequestForm({ onCancel, onSubmitted }: {
           maxLength={DESCRIPTION_LIMIT}
           placeholder="e.g. I failed MATH 101 last term and need advising on which subjects I can take this semester."
           hint={`${description.length}/${DESCRIPTION_LIMIT} characters`}
+          error={descriptionError ?? undefined}
         />
 
         <SectionHeader title="2. Choose a request type" description="You decide the type. The suggestion is optional." />
@@ -229,12 +253,13 @@ function NewRequestForm({ onCancel, onSubmitted }: {
                 size="sm"
                 flush
                 disabled={Boolean(submitting) || category === suggestion.code}
-                onPress={() => setCategory(suggestion.code)}
+                onPress={() => chooseCategory(suggestion.code)}
               />
             </View>
           ) : null}
         </Disclosure>
-        <TicketCategoryPicker value={category} onChange={setCategory} disabled={Boolean(submitting)} detailed />
+        <TicketCategoryPicker value={category} onChange={chooseCategory} disabled={Boolean(submitting)} detailed />
+        {categoryError ? <FieldError message={categoryError} /> : null}
         <Text style={[styles.suggestionText, { color: colors.textSecondary }]}>
           Need a certificate, form or record?{' '}
           <Text accessibilityRole="link" onPress={() => router.navigate('/documents' as Href)} style={[styles.inlineLink, { color: colors.accent }]}>Use Document requests</Text>.
@@ -243,7 +268,9 @@ function NewRequestForm({ onCancel, onSubmitted }: {
         <SectionHeader title="3. Attach files (optional)" description="Grades, a study plan, a checklist or a form the office needs." />
         <AttachmentPickerList files={files} onChange={setFiles} max={MAX_FILES_AT_SUBMISSION} disabled={Boolean(submitting)} />
 
-        {formError ? <Notice tone="error" message={formError} /> : null}
+        {formError ? <Notice tone="error" message={formError} /> : descriptionError || categoryError ? (
+          <Notice tone="error" message="Not submitted yet. Fix the fields marked above; everything you entered is kept." />
+        ) : null}
         <View style={[styles.formActions, compact && styles.formActionsCompact]}>
           <ActionButton label="Cancel" variant="secondary" onPress={onCancel} disabled={Boolean(submitting)} />
           <ActionButton
@@ -297,6 +324,7 @@ function TicketsScreenContent() {
   const userId = profile?.id ?? session?.user.id;
   const canSubmit = Boolean(profile?.hasActiveCasAccess);
   const fetchRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  const statusById = useRef(new Map<string, string>());
 
   useEffect(() => {
     if (composeParam === '1' && canSubmit) setComposing(true);
@@ -315,6 +343,7 @@ function TicketsScreenContent() {
   }, [userId]);
 
   useEffect(() => { fetchRef.current = fetchTickets; }, [fetchTickets]);
+  useEffect(() => { statusById.current = new Map(tickets.map(ticket => [ticket.id, ticket.status])); }, [tickets]);
 
   useEffect(() => {
     if (!userId) return;
@@ -324,7 +353,9 @@ function TicketsScreenContent() {
       .channel(`tickets-${userId}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'advising_ticket_pipeline', filter: `student_id=eq.${userId}` }, payload => {
         const next = payload.new as { id: string; reference_no: number | null; status: string };
-        setUpdateAlert(`${requestReference(next)} is now ${statusLabel(next.status)}.`);
+        // A new message or file also updates the row; only a change of stage is announced.
+        const before = statusById.current.get(next.id);
+        if (before && before !== next.status) setUpdateAlert(`${requestReference(next)} is now ${statusLabel(next.status)}.`);
         void fetchRef.current?.();
       })
       .subscribe();
@@ -345,6 +376,14 @@ function TicketsScreenContent() {
   function handleSubmitted(ticket: CreatedTicket, failedUploads: number) {
     closeForm();
     void fetchTickets();
+    const reference = requestReference(ticket);
+    // The server has confirmed the request; the toast is the receipt, and the request page keeps
+    // showing its stage and next step after the toast is gone. One id per request: never two toasts.
+    if (ticket.duplicate) {
+      showToast('Already submitted', { tone: 'info', description: `${reference} was not sent twice.`, id: `ticket-${ticket.id}` });
+    } else {
+      showToast('Request submitted', { description: `${reference} is now Submitted. You will be notified when it changes.`, id: `ticket-${ticket.id}` });
+    }
     const created = ticket.duplicate ? 'existing' : '1';
     router.push(`/ticket/${ticket.id}?created=${created}${failedUploads ? `&uploadFailed=${failedUploads}` : ''}` as Href);
   }
@@ -388,8 +427,8 @@ function TicketsScreenContent() {
             {loadError ? <Notice tone="error" message={loadError} action={{ label: 'Retry', onPress: () => { void onRefresh(); } }} /> : null}
 
             <View style={[styles.columns, wide && styles.columnsWide]}>
-              {/* Phones read the wait first; on desktop it sits beside the list. */}
-              {!wide && canSubmit ? <QueueEstimateCard /> : null}
+              {/* The requests and their stages come first everywhere; the wait estimate follows on
+                  phones and sits beside the list on desktop. */}
               <View style={[styles.listColumn, wide && styles.listColumnWide]}>
                 <View style={[styles.toolbar, compact && styles.toolbarCompact]}>
                   <SearchField
@@ -428,7 +467,7 @@ function TicketsScreenContent() {
                   </ListCard>
                 )}
               </View>
-              {wide && canSubmit ? <View style={styles.sideColumn}><QueueEstimateCard /></View> : null}
+              {canSubmit ? (wide ? <View style={styles.sideColumn}><QueueEstimateCard /></View> : <QueueEstimateCard />) : null}
             </View>
           </>
         )}
@@ -458,11 +497,11 @@ const styles = StyleSheet.create({
   listCard: { padding: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, paddingHorizontal: 20, paddingVertical: 16 },
   rowMain: { flex: 1, minWidth: 0, gap: 3 },
-  rowHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', columnGap: Spacing.three, rowGap: 6, flexWrap: 'wrap' },
+  rowHead: { flexDirection: 'row', alignItems: 'center', columnGap: 10, rowGap: 6, flexWrap: 'wrap', marginBottom: 2 },
+  rowRef: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '700', letterSpacing: 0.2, fontVariant: ['tabular-nums'] },
   rowTitle: { fontFamily: Fonts.display, fontSize: 19, lineHeight: 25, fontWeight: '600', letterSpacing: -0.3 },
   rowMeta: { fontFamily: Fonts.sans, fontSize: TypeScale.caption, lineHeight: 18 },
-  rowDescription: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 21, maxWidth: ReadableWidth },
-  rowUrgent: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontWeight: '600' },
+  rowDescription: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 21, maxWidth: ReadableWidth, marginBottom: 2 },
   formLayout: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three, alignItems: 'flex-start' },
   formCard: { flexGrow: 2, flexBasis: 480, gap: Spacing.three, padding: Spacing.four },
   formAside: { flexGrow: 1, flexBasis: 260, gap: Spacing.three, padding: Spacing.four },
