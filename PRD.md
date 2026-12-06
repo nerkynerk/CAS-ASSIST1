@@ -76,6 +76,7 @@ The 22 modules in Ch. 3, pp. 66–72 are grouped below into practical user-facin
 | FR-23 | Enrollment roster / subject-block membership synchronization or approved import | RECOMMENDED, dependency | P0 | The system has a verified membership source before sending targeted room updates. |
 | FR-24 | Staff queue assignment and escalation ownership | RECOMMENDED | P1 | Every open ticket has an accountable queue/handler, with reassignment recorded. |
 | FR-25 | Accessible empty/loading/error/permission-denied states | RECOMMENDED | P0 | Users can recover from failed requests or understand why access is unavailable. |
+| FR-26 | Office-visit appointment linked to an existing advising request | OWNER DECISION (2026-12-04, §14) | P1 | Staff request a visit on a request with the reason, what to bring, where to go and offered times; the student books one on the same request; the server enforces capacity; arrival joins the existing desk line. |
 
 ### Capability with limited paper support — **not** automatically in MVP
 
@@ -193,7 +194,7 @@ The MVP is ready for pilot validation when verified students can submit and trac
 
 ### Reference-only screens, not implicit feature approvals
 
-- `Appointments.png` depicts time-slot booking. The 22-module Chapter 3 blueprint does not require a standalone appointment-booking service; keep it **out of core scope** unless CAS approves an extension.
+- `Appointments.png` depicts time-slot booking. The 22-module Chapter 3 blueprint does not require a standalone appointment-booking service; keep it **out of core scope** unless CAS approves an extension. *Update 2026-12-04:* the owner approved one narrow extension, office visits booked from an existing advising request (FR-26, §14). A standalone booking service, the reference's appointment KPI board and faculty consultation calendars remain out of scope.
 - `Documents.png` depicts a generalized document-request service. Do not treat this as permission to issue official transcripts/certificates, alter SIS/LMS data, or transact fees; reuse table/card styling for authorized advising attachments only.
 - `Service Configuration.png` includes counters, document types, and catalogs; use only the pieces necessary for approved CAS advising operations.
 - `Home.png` is a **landing/role-entry page**, not evidence of a completed student mobile dashboard.
@@ -221,3 +222,19 @@ Local foundation: protected UUID authority records and a service-only context lo
 ## 13. Prototype inquiry categories — 2026-11-24
 
 The team approved optional multilingual category suggestions for structured student requests (FR-05) and human triage (FR-07). The six provisional topics and synthetic labels require validation with CAS staff and students. Students choose the category for submission. Active verified office staff can correct an open ticket's category through an audited operation. Institutional answers under FR-10 still require approved sources.
+
+## 14. Scope decisions for the final evaluation — 2026-12-04
+
+`[OWNER DECISION]` Two decisions confirmed for the release used in the final evaluation. They do not change the paper's findings, its 22-module design or any recorded evaluation result; they record what this release contains.
+
+**1. The AI assistant stays.** The closed-domain assistant (FR-10, FR-11, FR-12, FR-20) and its "Ask CAS staff" escalation remain in the release. The November 28 specification's direction to retire the standalone chatbot (§3 items 1–3, §23) is not adopted. The assistant is still informational only (§7), and its closed-domain claim still depends on approved CAS sources (§8 item 2): the knowledge base currently holds provisional reference material (gap G-04 in `docs/reviewer/WEB_FEATURE_GAP_ANALYSIS.md`).
+
+**2. Office-visit appointments are included (FR-26).** Scheduling is built around an existing advising request, not as a separate booking service:
+
+- Staff decide that a student must come to the CAS office and choose "Request an office visit" on the request. They give the reason, what to bring, where to go and one or more bookable times. The request moves to Action Required.
+- The student opens the same request, chooses a time and gets a confirmation. The date, time, desk, location and instructions stay on the request for the student and staff. If no time works, the student replies on the request.
+- Capacity is enforced on the server: a full time is refused, including when two students take the last place at the same moment. Repeated presses make one booking. Cancelling or changing the time releases the old place, and a failed change keeps the original booking.
+- On arrival, check-in places the student in the existing in-person desk line, and the request returns to Under Evaluation. Staff call, serve and resolve through the existing workflow. The line stays first come, first served by check-in time: a booking gives no priority over walk-ins unless CAS approves such a rule.
+- The four ticket states are unchanged. The visit is not an official academic decision and changes no SIS or LMS record.
+
+**Implementation status (2026-12-04):** implemented on branch `feat/office-visit-appointments` and tested against isolated local databases only (PGlite SQL suite, local PostgreSQL 17 concurrency script, and a browser journey against a local copy). Not applied to the hosted database and not deployed; both need separate approval. Evidence and open CAS policy questions: `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.

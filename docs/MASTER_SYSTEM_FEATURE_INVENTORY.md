@@ -47,7 +47,7 @@ Status vocabulary: **Implemented** (works end to end), **Partial** (works but in
 | STU-12 | Inbox (requests, room changes, notices, upcoming dates; per-device read state) | `/notifications` | `app/notifications.tsx`, `context/activity.tsx` | derived from readable records | Partial | Sources verified | Not a persistent server inbox; no push delivery evidence. |
 | STU-13 | Document requests | `/documents` | `app/documents.tsx` | `document_requests` | Implemented differently | — | Offers transcript, diploma and similar registrar documents. PRD §4 excludes official issuance; needs stakeholder scope decision. |
 | STU-14 | Profile and appearance | `/profile` | `app/profile.tsx` | registry | Partial | — | No password change, no academic membership details. |
-| STU-15 | Appointments, queue numbers, check-in | — | — | — | Missing | — | Master context Stage 5; PRD marks as out of core scope unless approved. |
+| STU-15 | Appointments, queue numbers, check-in | — | — | — | Missing | — | Master context Stage 5; PRD marks as out of core scope unless approved. *Update 2026-12-04:* office visits booked from a request, with check-in into the desk line, are approved (PRD FR-26) and implemented on `/ticket/[id]`; tested locally only, not yet on the hosted database. Student-issued queue numbers remain missing. |
 
 ## Faculty workspace
 

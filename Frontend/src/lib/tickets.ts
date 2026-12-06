@@ -48,12 +48,27 @@ export interface NextStep {
   note?: string;
 }
 
+/** An office visit that is holding the request with the student (see lib/office-visits). */
+export type VisitStep = { stage: 'choose' } | { stage: 'booked'; startsAt: string };
+
 /**
  * Who moves a request forward next. It follows from the status alone (the same rule as the queue's
- * `awaiting` column in staff_ticket_queue), plus whether the student wrote last.
+ * `awaiting` column in staff_ticket_queue), plus whether the student wrote last. While an office
+ * visit holds an Action Required request, the step names the visit instead of a written reply.
  */
-export function nextStep(status: string | null | undefined, viewer: TicketViewer, lastMessageRole: 'student' | 'staff' | null = null): NextStep | null {
+export function nextStep(status: string | null | undefined, viewer: TicketViewer, lastMessageRole: 'student' | 'staff' | null = null, visit: VisitStep | null = null): NextStep | null {
   if (!isTicketStatus(status)) return null;
+  if (status === 'action_required' && visit) {
+    const when = visit.stage === 'booked' ? formatDateTime(visit.startsAt) : '';
+    if (viewer === 'student') {
+      return visit.stage === 'choose'
+        ? { owner: 'viewer', label: 'Your turn', detail: 'Choose a time to visit the CAS office.', note: 'Your request stays on hold until you book a time. If none of the times work, reply below.' }
+        : { owner: 'viewer', label: 'Your turn', detail: `Visit the CAS office on ${when}.`, note: 'Check in when you arrive. The visit details are below.' };
+    }
+    return visit.stage === 'choose'
+      ? { owner: 'other', label: 'With the student', detail: 'Choosing an office visit time.' }
+      : { owner: 'other', label: 'With the student', detail: `Office visit booked for ${when}.` };
+  }
   if (viewer === 'student') {
     switch (status) {
       case 'submitted': return { owner: 'other', label: 'With CAS staff', detail: 'Waiting for a staff member to open it.', note: 'Nothing to do yet. You will be notified when it changes.' };

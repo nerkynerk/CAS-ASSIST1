@@ -49,6 +49,8 @@ Announcement expiry, priority, scheduling and withdrawal; room-change correction
 ### 7. Stage 5 — Appointments and queue numbers (P1, scope decision first)
 The PRD treats appointment booking as outside the 22 modules. Proceed only after adviser approval; if approved, use transactional slot reservation.
 
+*Update 2026-12-04:* the owner approved office visits booked from an existing advising request (PRD FR-26). They are implemented with transactional slot reservation and tested on isolated local databases; the hosted migration and deployment await approval. Report: `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`. Student-issued queue numbers (joining the line without staff) remain open (G-07).
+
 ### 8. Stage 7–8 — Cross-platform release and evaluation
 Native builds, accessibility review, ISO/IEC 25010 evaluation, security regression suite, queue-estimate accuracy (MAE between estimated and actual waits).
 
@@ -57,5 +59,5 @@ Native builds, accessibility review, ISO/IEC 25010 evaluation, security regressi
 1. Document requests currently include transcripts and diplomas. Keep as CAS-assisted tracking only, or remove those types?
 2. Who supplies and approves knowledge sources, and may Admin2 publish?
 3. Approve hosted migrations for Stage 3 and AI Phase 2?
-4. Approve appointment booking as an extension?
+4. Approve appointment booking as an extension? *Decided 2026-12-04: yes, as request-linked office visits only (PRD §14).*
 5. Promote the redesigned Preview to Production after acceptance?

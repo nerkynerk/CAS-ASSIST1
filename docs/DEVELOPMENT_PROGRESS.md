@@ -48,7 +48,7 @@ Legend: ✅ done · 🟡 partial · ⏳ pending · ⛔ blocked · 🔍 awaiting 
 - ⛔🔍 AI Phase 2 knowledge governance — hosted migration approval and pilot source
 - 🔍 Hosted write acceptance for this pass — approval of specific synthetic records
 - 🔍 Document request scope (transcripts, diplomas)
-- 🔍 Appointments as an extension
+- 🔍 Appointments as an extension (*decided 2026-12-04:* approved as request-linked office visits; implemented and tested locally; hosted migration and deployment await approval)
 - 🔍 Promotion of the Preview to Production
 
 ## Last validation (November 26, 2026; frontend and Preview rows updated November 27)

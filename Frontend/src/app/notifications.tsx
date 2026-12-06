@@ -34,6 +34,7 @@ const KIND_META: Record<NotificationKind, { label: string; icon: AcademicIconNam
   document_message: { label: 'Document message', icon: { ios: 'bubble.left', android: 'forum', web: 'forum' } },
   queue_position: { label: 'Your place in line', icon: { ios: 'hourglass', android: 'hourglass_empty', web: 'hourglass_empty' }, urgent: true },
   visit_call: { label: 'Called to the desk', icon: { ios: 'bell.badge', android: 'notifications_active', web: 'notifications_active' }, urgent: true },
+  office_visit: { label: 'Office visit', icon: { ios: 'calendar', android: 'event', web: 'event' } },
   announcement: { label: 'Notice', icon: { ios: 'megaphone', android: 'campaign', web: 'campaign' } },
   account: { label: 'Account', icon: { ios: 'person.badge.shield.checkmark', android: 'verified_user', web: 'verified_user' } },
 };

@@ -262,3 +262,15 @@ The user asked for the interface to follow three dashboard references and to use
 - **Branch:** `feat/ui-ux-ticket-workflow`, from `octup/safe-enhancements` at `b4b9ea8`. Not committed.
 - **Web defect found and fixed:** on web, `keyboardDismissMode="on-drag"` removed focus from the field being typed in whenever the page scrolled (document request and room-change forms).
 - **Device checks still owed:** keyboard covering the submit button, how sonner-native looks and swipes, safe areas, large text and screen-reader announcements on a real phone.
+
+## 23. Scope decisions: assistant kept, office-visit appointments added — 2026-12-04
+
+`[OWNER DECISION]` Details: PRD §14, RULES §14, ARCHITECTURE "Office-visit appointments — 2026-12-04", DESIGN "Office-visit card — 2026-12-04". Report: `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.
+
+- **AI assistant kept:** the closed-domain assistant and its "Ask CAS staff" escalation stay for the final evaluation. This resolves conflict C2 in `docs/reviewer/WEB_FEATURE_GAP_ANALYSIS.md` against the November 28 specification. G-04 (provisional, non-CAS knowledge) still stands.
+- **Office-visit appointments included (FR-26):** built around an existing request when staff decide the student must come in. This resolves C1 and G-06 for that narrow form. Standalone booking, faculty consultation calendars and the appointment KPI board remain out of scope.
+- **Desk order unchanged:** check-in joins the existing line first come, first served by check-in time. Booked students get no priority over walk-ins. This is a CAS policy question to confirm, not a technical limit.
+- **Testing boundary:** appointment writes were tested only on isolated local databases (PGlite and an embedded PostgreSQL 17 copy), because the Preview website shares Production's database. For this task the owner asked to leave hosted migrations and deployment for separate approval, so the standing auto-deploy and APK approval (§20) was not used.
+- **Deploy order:** apply migration `202612040001` before deploying this frontend; without it every request page shows "The office visit could not be loaded". Do not use the standing auto-deploy for this change until the migration is applied.
+- **Branch:** `feat/office-visit-appointments`. Not committed.
+- **Historical findings preserved:** earlier reports that say appointments were missing or out of scope are kept as written, with dated update notes where they are still read as current.

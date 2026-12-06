@@ -358,6 +358,8 @@ Base44 screenshots define appearance, not automatic functional scope.
 
 If an image includes unrelated modules such as appointment booking or general document processing, do not implement them solely because they appear in the reference.
 
+Approved exception (owner decision, 2026-12-04): office visits booked from an existing advising request (PRD FR-26, RULES §14). Other appointment features in the reference still need approval.
+
 Verify research support and obtain approval first.
 
 ---

@@ -156,7 +156,7 @@ When sources conflict, **flag the conflict and ask for a project decision; do no
 4. **Desktop shell:** Follow the reference's narrow icon rail, grouped expanded sidebar, compact top utility header and spacious content cards, but hide routes the current role cannot access.
 5. **Mobile adaptation:** Screenshots do not show a real phone layout. Design student experiences in a narrow, touch-friendly one-column layout rather than shrinking a desktop admin table or duplicating the full sidebar. Record mobile design as **RECOMMENDED adaptation**, not screenshot-exact reproduction.
 6. **Source traceability:** For each new screen, identify a paper feature ID/Chapter 3 module and one or more visible screenshot filenames. For screens absent from the ZIP (ticket details, academic calendar, audit log and mobile student pages), explicitly say the visual is a consistent adaptation.
-7. **Do not add unrelated functionality to satisfy a screenshot:** `Appointments.png` is not a mandatory appointment-booking feature; `Documents.png` is not authorization to issue registrar documents; `Service Configuration.png` is not permission to implement financial or grading processes.
+7. **Do not add unrelated functionality to satisfy a screenshot:** `Appointments.png` is not a mandatory appointment-booking feature; `Documents.png` is not authorization to issue registrar documents; `Service Configuration.png` is not permission to implement financial or grading processes. *Update 2026-12-04:* office visits booked from an existing advising request are now approved (§14, PRD FR-26). This rule still applies to everything else in `Appointments.png`.
 8. **Reference defects:** `Audit Logs.png` is identical to `AI-Assistant.png`; `RequestTicketID.png` is a route placeholder. Do not fabricate exact audit-log or ticket-detail UI based on those images. `RequestsNew.png` does not show a complete new-ticket form.
 9. **Do not reproduce preview chrome:** The dark top strip, blue viewport-size annotation, and bright blue screenshot outline visible in the reference captures are **preview/screenshot artifacts**, not application UI.
 10. **Functional design:** Every button, dropdown, indicator and chip shown in a built screen must map to a real permitted action or be visibly disabled with an explanation. Do not create fake metrics, invented roster data, demo records or placeholder success confirmations.
@@ -173,7 +173,7 @@ When sources conflict, **flag the conflict and ask for a project decision; do no
 | `AI-Assistant.png`, `FAQs.png` | Two-column chat/FAQ layout, suggestion chips | Open internet answering, authoritative AI-only waivers/clearance |
 | `Announcements.png`, `Notifications.png` | Notice cards, priority chips, alert feed | Everyone can publish, private details may be broadcast |
 | `Analytics.png`, `Super_Admin Dashboard.png` | KPI cards, aggregated charts | Any displayed sample number is a genuine live project metric |
-| `Documents.png`, `Appointments.png` | Table/filter/calendar/form styling | Official registrar document issuance, payment, or appointment scheduling is in approved core scope |
+| `Documents.png`, `Appointments.png` | Table/filter/calendar/form styling | Official registrar document issuance, payment, or appointment scheduling beyond request-linked office visits (§14) is in approved scope |
 
 ## 13. Approved Admin1/Admin2 foundation rules — 2026-11-13
 
@@ -184,3 +184,25 @@ These rules record the user's Step 2 approval and supplement the four research r
 - Delegated authority cannot promote itself, assign primary authority, modify primary identity/credentials/status/verification, control primary recovery, or grant privileged authority through metadata/settings/bulk operations. Primary succession and authority-holder deprovisioning require a separately controlled process; there is no application authority-write RPC.
 - Future service-role handlers must revalidate the real actor and single target immediately before their specific action, validate the action payload separately, preserve the original audit actor, and handle concurrent revocation/partial failure. A read-only context or middleware pass is not an enduring authorization grant.
 - Step 2 does not assign Admin1, create/delete accounts, implement recovery or approvals, disable registration, change hosted Auth settings, or add UI. Closing signup at the provider boundary remains mandatory for the later approved provisioning release, not an action authorized now.
+
+## 14. Scope decisions for the final evaluation — 2026-12-04
+
+`[OWNER DECISION]` Details and status: PRD §14 and `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.
+
+### AI assistant
+
+1. The closed-domain assistant and its "Ask CAS staff" escalation stay in the release. Do not remove or replace them with search alone.
+2. §5 still applies: answers come from approved CAS sources, the assistant abstains when it cannot support an answer, and it never makes or implies an academic decision.
+
+### Office-visit appointments
+
+1. **Linked to a request:** every office visit belongs to one existing advising request. There is no booking without a request. At most one open visit request and one active booking per request.
+2. **Who may do what:** only active verified CAS office staff or the super administrator may create or cancel bookable times, request or withdraw a visit, or check in any student. Only the student who owns the request may book it. That student or staff may change the time or cancel. Faculty have no appointment actions. Every write goes through a server function that checks these rules; the tables are read-only to clients.
+3. **Capacity:** the server counts active bookings while holding a lock on the time, so a full time is refused even under simultaneous requests. Never enforce capacity only in the interface.
+4. **Repeated presses:** each press carries a key. Repeating the same key returns the first result and never creates a second booking.
+5. **Change time and cancel:** a change releases the old place and takes the new one in a single transaction; if it fails, the original booking stays. Cancelling releases the place and leaves the visit request open so the student can choose again or reply.
+6. **Ticket states:** requesting a visit moves the request to Action Required. Check-in, a student reply or staff withdrawing the visit moves it to Under Evaluation. Resolving the request releases any unused booking. The four states and their labels are unchanged.
+7. **Desk line:** check-in reuses the existing in-person desk line. Its order stays first come, first served by check-in time. Do not give booked students priority over walk-ins unless CAS approves a written rule and this section is updated.
+8. **Times:** bookable times must fall within CAS office hours (`system_settings.office_hours`, Asia/Manila), start in the future and at most 90 days ahead, last 10 to 120 minutes, and hold 1 to 20 students.
+9. **Notifications:** reuse the existing inbox and push outbox. Notices carry the request reference and at most the time and desk, never the reason, what to bring or another student's name. The booking details stay on the request after a toast disappears.
+10. **Testing:** test appointment writes only on isolated local databases. The Preview website shares the Production database, so hosted tests need separate approval.

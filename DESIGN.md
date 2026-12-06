@@ -47,7 +47,7 @@ The screenshots share a recognizable interface system:
 | [`RequestTicketID.png`](design-reference/base44/RequestTicketID.png) | Dynamic-page loading/preview placeholder | **No usable ticket-detail UI**; design ticket detail from paper |
 | [`Queue.png`](design-reference/base44/Queue.png) | Queue-management KPIs, service-day/status/counter filters, counter cards and empty state | Adapt ticket/queue metrics; counter numbering/config is not automatically a required paper feature |
 | [`Documents.png`](design-reference/base44/Documents.png) | General document-processing list/filter page | Reuse layout for **advising attachments**; don't add registrar issuance without approval |
-| [`Appointments.png`](design-reference/base44/Appointments.png) | Appointment-management metrics and service-window scheduling panel | **Reference-only/possible future extension**, not a mandatory Chapter 3 module |
+| [`Appointments.png`](design-reference/base44/Appointments.png) | Appointment-management metrics and service-window scheduling panel | **Reference-only/possible future extension**, not a mandatory Chapter 3 module. *Update 2026-12-04:* the service-window form (date, start, length, capacity, desk) informs the approved office-visit "Add a time" form; the KPI board stays out of scope |
 | [`Teaching.png`](design-reference/base44/Teaching.png) | Faculty teaching load: assigned sections, schedule and room-change summary | Strong paper-aligned faculty dashboard pattern |
 | [`Academics.png`](design-reference/base44/Academics.png) | Academic sections table, faculty assignments and meeting actions | Visual pattern for schedules/assignments; only permitted actors can edit data |
 | [`Classroom Changes.png`](design-reference/base44/Classroom%20Changes.png) | KPIs, class selector, room-change form, effective date/time and notice listing | Closest design reference for faculty room changes |
@@ -338,7 +338,7 @@ Before claiming a screen is finished:
 3. **Authentication provider not proven.** The Google login button in screenshots does not establish authorization policy or identity platform; keep verified `@neu.edu.ph` plus active CAS rules.
 4. **Roster source not defined.** The research excludes direct SIS/LMS writes/integration yet requires targeted class-block notifications and CAS affiliation validation. Obtain an approved CAS-controlled verification/roster process before real delivery.
 5. **Design tokens are inferred.** The screenshot pixels do not provide an official NEU brand guide, component code, theme variables or font licenses.
-6. **Appointments/standalone document issuance are outside the paper's 22-module design.** Reuse their visual patterns only until CAS explicitly approves a feature change.
+6. **Appointments/standalone document issuance are outside the paper's 22-module design.** Reuse their visual patterns only until CAS explicitly approves a feature change. *Update 2026-12-04:* request-linked office visits were approved by the owner; see "Office-visit card — 2026-12-04" below.
 7. **Queue-estimate precision not established.** The paper proposes Little's Law and a triangular estimate; validate inputs and real-world calibration instead of promising an exact countdown.
 8. **No implementation state confirmed.** Codex must inspect the current Expo app, web routes, API, storage, database migrations and tests; do not assume screenshot pages already exist.
 
@@ -469,3 +469,18 @@ Every request screen answers three questions: what can I do here, what stage is 
 - **Web scrolling:** the web `KeyboardScrollView` ignores `keyboardDismissMode`, because on web "on-drag" removes focus from the field on every scroll.
 
 Change report: `docs/reviewer/UI_UX_TICKET_WORKFLOW.md`.
+
+### Office-visit card — 2026-12-04 (extends the workflow clarity pass)
+
+`[OWNER DECISION]` (PRD FR-26). Office visits live on the request page, not on a separate appointments screen. Reference: the service-window form in `Appointments.png`, adapted; the student phone layout is an adaptation (no phone capture exists).
+
+- **One card, one place:** `OfficeVisitCard` (`components/visits/office-visit-card.tsx`) sits directly under the Current stage card for both roles. Its title and badge follow the state: "Visit the CAS office" or "Office visit requested" with "Choose a time" (warning tone), "Office visit booked" with "Booked" (success), and "Office visit" with "Checked in" after arrival. Students see nothing until staff request a visit.
+- **Details as rows:** Why, Bring and Where use `KeyValueRow`, in that order while choosing. The booked confirmation is a tinted panel with a success-coloured left rule: the day on the first line, the time range on the second, then Desk, Where, Bring and Why. The same panel and the same `aria-label` sentence appear for the student and staff, and stay after any toast.
+- **Choosing a time:** a `ChoiceCards` list of offered times, each with the desk and places left. Full or past times are not offered as choices. One primary button, "Book this time"; "None of these times work" is secondary and opens the existing reply field.
+- **Next step line:** while a visit is open, `nextStep()` reads "Your turn: Choose a time to visit the CAS office." or "Visit the CAS office on {date and time}." for students, and "With the student: Choosing an office visit time." or "Office visit booked for {date and time}." for staff. The status label stays Action Required.
+- **Staff form:** "Request an office visit" opens reason, what to bring and where to go fields, then the bookable times as `CheckChips`. "Add a time" uses desk chips, a date and time field, length chips and "Students per time" chips. The submit button is "Send to student".
+- **Destructive actions:** "Cancel booking" and "Cancel office visit" ask for confirmation in place, with the consequence in one sentence. "Change time" reuses the time list.
+- **Desk panel:** a "Booked office visits" block under the waiting line lists today's and upcoming bookings with "Check in" (today only) and "Open request". The waiting line reads "Waiting, first come first served" and marks booked students with their time, so the order rule is visible.
+- **Thread and inbox:** the staff message shows as "Office visit requested" with the warning tint; inbox items use the "Office visit" label with the calendar icon.
+
+Change report: `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.

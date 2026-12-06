@@ -217,12 +217,18 @@ service-only `security definer` account functions with append-only audit, PGlite
 Threads, Action Required replies, attachments, assignment, notes, idempotent submission, room changes and announcements
 were built in the review-fix pass (migrations `202611280001`–`0011`); hosted schema applied November 28; browser acceptance needs O9.
 ### Phase 7 — Appointments and virtual queues (§27–28) ⏳
+*Update 2026-12-04 (owner decision, PRD FR-26):* office visits booked from an existing advising request are 🟡 Local:
+staff offer times on the request, the student books, capacity is enforced on the server and check-in joins the existing
+desk line (migration `202612040001`). Tested on isolated local databases only; hosted migration needs approval. The
+rest of §27–28 (standalone booking, faculty consultations, reminders, student-issued queue numbers) is not approved.
 ### Phase 8 — Notifications and push (§29) 🟡 Local
 Inbox, push outbox with claim/reclaim, Web Push and Expo push exist. Done locally (November 29): Expo messages carry
 the `cas-assist` Android channel and high priority (`push-dispatcher.test.ts`); `app.json` sets that channel as the
 default plus the notification icon and color. Missing: scheduled drain, Expo receipts (checking them later needs a
 migration to keep ticket ids pending), preferences, token refresh. Device delivery ⛔ O2, O3, O5.
 ### Phase 9 — Lightweight intelligence; chatbot retirement (§23–25) ⏳
+*Update 2026-12-04 (owner decision, PRD §14):* the chatbot is **not** retired. The closed-domain assistant and its
+"Ask CAS staff" escalation stay for the final evaluation; the retirement items in §23 are not adopted.
 ### Phase 10 — Android APK and iOS PWA (§34) 🟡
 Android identity verified; Firebase wiring prepared (`app.config.ts`). Launcher icon, themed icon and splash use the
 CAS seal instead of Expo's template logo (November 29, verified in a local prebuild). Known phone fixes: tab bar safe area, theme

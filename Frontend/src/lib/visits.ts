@@ -26,13 +26,29 @@ export interface Visit {
   /** Delivery of the call's phone alert, reported only; the call stands either way. */
   push_status: 'pending' | 'sending' | 'sent' | 'skipped' | 'failed' | null;
   position: number | null;
+  /** The booked office-visit time this visit came from, if the student checked in for one. */
+  scheduled_for?: string | null;
   student_name?: string;
+}
+
+/** A booked office visit at this desk that has not checked in yet. */
+export interface ScheduledVisit {
+  appointment_id: string;
+  ticket_id: string;
+  reference: string;
+  student_name: string;
+  starts_at: string;
+  ends_at: string;
+  /** On today's office date: check-in is open to desk staff. */
+  today: boolean;
 }
 
 export interface DeskQueue {
   desks: { id: number; name: string; waiting: number }[];
   open: Visit[];
   waiting: Visit[];
+  /** Upcoming booked office visits (today first). Older servers omit it. */
+  scheduled?: ScheduledVisit[];
 }
 
 async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {

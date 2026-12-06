@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AcademicIcon, type AcademicIconName } from '@/components/ui/academic-ui';
 import { Fonts, TypeScale } from '@/constants/theme';
 import { useAppTheme } from '@/context/theme';
-import { nextStep, type TicketViewer } from '@/lib/tickets';
+import { nextStep, type TicketViewer, type VisitStep } from '@/lib/tickets';
 
 const ICON: Record<'viewer' | 'other' | 'done', AcademicIconName> = {
   viewer: { ios: 'arrow.right.circle', android: 'arrow_forward', web: 'arrow_forward' },
@@ -15,15 +15,17 @@ const ICON: Record<'viewer' | 'other' | 'done', AcademicIconName> = {
  * Who moves a request forward next, and what they do, for the person looking at it.
  * Always text first; the colour and icon only repeat what the words say.
  */
-export function NextStepLine({ status, viewer, lastMessageRole = null, prominent = false }: {
+export function NextStepLine({ status, viewer, lastMessageRole = null, visit = null, prominent = false }: {
   status: string;
   viewer: TicketViewer;
   lastMessageRole?: 'student' | 'staff' | null;
+  /** An office visit holding the request, if any. */
+  visit?: VisitStep | null;
   /** Larger, for the status card on the request page. Rows use the compact line. */
   prominent?: boolean;
 }) {
   const { colors } = useAppTheme();
-  const step = nextStep(status, viewer, lastMessageRole);
+  const step = nextStep(status, viewer, lastMessageRole, visit);
   if (!step) return null;
 
   const tone = step.owner === 'done'

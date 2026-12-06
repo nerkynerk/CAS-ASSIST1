@@ -34,6 +34,7 @@ import { useAuth } from '@/context/auth';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
 import { requestPushDelivery } from '@/lib/notifications';
+import { officeVisitStage, useOfficeVisit } from '@/lib/office-visits';
 import { supabase } from '@/lib/supabase';
 import { formatDateTime, isTicketStatus, requestReference, statusLabel } from '@/lib/tickets';
 import { showToast } from '@/lib/toast';
@@ -44,6 +45,7 @@ import { TicketCategoryPicker, useTicketCategories } from './ticket-category-pic
 import { TicketHandlingCard } from './ticket-handling';
 import { TicketOutcomeCard, type TicketOutcome } from './ticket-outcome';
 import { TicketComposer, TicketThread, type TicketMessage } from './ticket-thread';
+import { OfficeVisitCard } from '@/components/visits/office-visit-card';
 import { TicketVisitCard } from '@/components/visits/ticket-visit-card';
 import { VisitCallCard } from '@/components/visits/visit-call-card';
 
@@ -89,6 +91,7 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
   const [filesVersion, setFilesVersion] = useState(0);
   const fetchRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const replyRef = useRef<TextInput>(null);
+  const officeVisit = useOfficeVisit(ticketId);
 
   const userId = profile?.id ?? session?.user.id;
   const canManage = profile?.role === 'staff' || profile?.role === 'super_admin';
@@ -159,7 +162,8 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
   async function afterAction(message: string) {
     setActionError(null);
     if (ticketId) showToast(message, { id: `ticket-${ticketId}` });
-    await fetchTicket();
+    // A reply can hand an office visit back to staff, so both are refreshed.
+    await Promise.all([fetchTicket(), officeVisit.reload()]);
   }
 
   async function startEvaluation() {
@@ -207,9 +211,11 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
   const isOwner = ticket.student_id === userId;
   const resolved = status === 'resolved';
   const canStudentWrite = isOwner && profile?.hasActiveCasAccess === true;
-  const latestRequest = [...messages].reverse().find(message => message.kind === 'info_request');
+  // The newest thing staff asked for: written information, or an office visit (shown in its own card).
+  const latestRequest = [...messages].reverse().find(message => message.kind === 'info_request' || message.kind === 'visit_request');
   const lastMessageRole = messages[messages.length - 1]?.author_role ?? null;
-  const studentMustReply = isOwner && status === 'action_required';
+  const visitStage = officeVisitStage(officeVisit.state);
+  const studentMustReply = isOwner && status === 'action_required' && !visitStage;
 
   const mainColumn = (
     <View style={[styles.column, wide && styles.mainColumnWide]}>
@@ -222,8 +228,8 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
         </View>
         <LifecycleRail status={ticket.status} />
         <View style={[styles.nextStep, { borderTopColor: colors.border }]}>
-          <NextStepLine status={ticket.status} viewer={canManage ? 'staff' : 'student'} lastMessageRole={lastMessageRole} prominent />
-          {studentMustReply && latestRequest ? (
+          <NextStepLine status={ticket.status} viewer={canManage ? 'staff' : 'student'} lastMessageRole={lastMessageRole} visit={visitStage} prominent />
+          {studentMustReply && latestRequest?.kind === 'info_request' ? (
             <View style={[styles.asked, { backgroundColor: colors.warningBg }]}>
               <Text style={[styles.askedLabel, { color: colors.warning }]}>CAS staff asked</Text>
               <Text style={[styles.askedText, { color: colors.text }]} selectable>{latestRequest.body}</Text>
@@ -249,6 +255,17 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
           ) : null}
         </View>
       </SurfaceCard>
+
+      <OfficeVisitCard
+        ticketId={ticket.id}
+        reference={reference}
+        viewer={canManage ? 'staff' : 'student'}
+        canAct={canManage ? canUpdate : canStudentWrite}
+        resolved={resolved}
+        visit={officeVisit}
+        onChanged={fetchTicket}
+        onReplyInstead={canStudentWrite && !resolved ? () => replyRef.current?.focus() : undefined}
+      />
 
       <SurfaceCard style={styles.bodyCard}>
         <Text {...heading(2)} style={[styles.cardTitle, { color: colors.navy }]}>{isOwner ? 'What you submitted' : 'Student’s concern'}</Text>

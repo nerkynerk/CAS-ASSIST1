@@ -13,7 +13,7 @@ export interface TicketMessage {
   id: string;
   author_id: string;
   author_role: 'student' | 'staff';
-  kind: 'message' | 'info_request' | 'reply' | 'resolution';
+  kind: 'message' | 'info_request' | 'visit_request' | 'reply' | 'resolution';
   body: string;
   created_at: string;
   author: { display_name: string } | null;
@@ -22,6 +22,7 @@ export interface TicketMessage {
 const KIND_LABEL: Record<TicketMessage['kind'], string> = {
   message: 'Message',
   info_request: 'Information requested',
+  visit_request: 'Office visit requested',
   reply: 'Reply',
   resolution: 'Official response',
 };
@@ -38,7 +39,7 @@ export function TicketThread({ messages, viewerId }: { messages: TicketMessage[]
       {messages.map(message => {
         const mine = message.author_id === viewerId;
         const fromStaff = message.author_role === 'staff';
-        const tint = message.kind === 'info_request'
+        const tint = message.kind === 'info_request' || message.kind === 'visit_request'
           ? { bg: colors.warningBg, text: colors.warning }
           : message.kind === 'resolution'
             ? { bg: colors.successBg, text: colors.success }

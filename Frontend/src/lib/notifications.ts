@@ -6,7 +6,7 @@ import { supabase } from './supabase';
  * every client path; read state lives on the server, so it is the same on
  * every device.
  */
-export type NotificationKind = 'room_change' | 'ticket_update' | 'ticket_message' | 'document_update' | 'document_message' | 'queue_position' | 'visit_call' | 'announcement' | 'account';
+export type NotificationKind = 'room_change' | 'ticket_update' | 'ticket_message' | 'document_update' | 'document_message' | 'queue_position' | 'visit_call' | 'office_visit' | 'announcement' | 'account';
 
 export interface InboxNotification {
   id: string;

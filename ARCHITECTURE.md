@@ -272,7 +272,7 @@ Expo / React Native for Web presentation layer [PAPER technology]
 - **Theme is a shared dependency, not a business service.** Store tokens separately from feature-specific rules; do not embed theme choices in API responses or DB data.
 - **Desktop table ≠ mobile table.** Allow the same ticket/query data to render as desktop rows or mobile cards with consistent status behavior.
 - **Keep document requests separate from attachments.** Image `Documents.png` shows a broad service not fully specified in paper; the core architecture supports protected file attachments to advising tickets.
-- **Keep appointment booking separate from queue forecasts.** Image `Appointments.png` is visual inspiration only; the study's queue research focuses on ticket arrival/processing data and mathematical waiting estimates.
+- **Keep appointment booking separate from queue forecasts.** Image `Appointments.png` is visual inspiration only; the study's queue research focuses on ticket arrival/processing data and mathematical waiting estimates. *Update 2026-12-04:* request-linked office visits are approved (PRD FR-26). They stay separate from the forecasts: bookings never feed the Little's Law or triangular estimates, and arrival joins the existing desk line instead of a second queue. See "Office-visit appointments — 2026-12-04" below.
 - **API/Data-layer objects are not inferable from screenshots.** The screenshots do not verify routes, tables, OAuth, permission models, or supported transactions.
 
 ### Verified Phase 1 implementation observations — 2026-11-09
@@ -305,3 +305,15 @@ This is locally implemented source plus an **unapplied** additive migration and 
 ### Prototype inquiry classification — 2026-11-24
 
 The Expo request form calls `POST /api/ai/classify` on demand. Express checks the student's current CAS membership before scoring the draft with an in-process supervised classifier. The form uses the existing ticket insert. Staff correction uses a separate end-user RPC and the ticket audit trigger. FAQ article search now implements a typed retrieval interface suitable for a future approved-document adapter. [Implementation and evaluation](Backend/docs/inquiry-classification.md)
+
+### Office-visit appointments — 2026-12-04
+
+`[OWNER DECISION]` (PRD §14, RULES §14). Built on the existing ticket, notification and desk-line structures; no new service, route or dependency. Implemented and tested on isolated local databases only; the hosted migration is not applied.
+
+- **Data** (`Backend/supabase/migrations/202612040001_office_visit_appointments.sql`): `appointment_slots` (desk, start, end, capacity), `office_visit_requests` (one open request per ticket: reason, what to bring, location), `office_visit_request_slots` (the offered times) and `office_visit_appointments` (the booking, linked to the slot and, after check-in, to the existing `advising_visits` row). Two existing check constraints gain one value each: message kind `visit_request` and notification kind `office_visit`.
+- **Access:** RLS lets the owning student and staff read requests and bookings; only staff read slots. Clients have SELECT only. Every write is a `security definer` function that checks the caller (`cas_internal.require_ticket_staff()` or request ownership) and locks rows in a fixed order: ticket, request, slots in id order, booking.
+- **Capacity:** `cas_internal.lock_bookable_slot` locks the slot row `FOR UPDATE` and counts active bookings under that lock, so simultaneous bookings serialize and a full slot is refused with SQLSTATE 55000. Bookings carry a per-press key (unique per student) for idempotency.
+- **Ticket workflow reuse:** requesting a visit posts a `visit_request` thread message and moves the ticket to Action Required, using the existing quiet-status mechanism so the student gets one specific notice instead of two. Check-in moves it to Under Evaluation. An `after update of status` trigger releases unused bookings when a ticket is resolved.
+- **Desk line reuse:** `check_in_office_visit` reuses an open `advising_visits` row for the ticket or inserts a waiting one, so ordering stays the existing `queued_at, id` first come, first served. `staff_desk_queue` gains a `scheduled` list of upcoming bookings.
+- **Frontend:** `Frontend/src/lib/office-visits.ts` (RPC wrappers, formatting, `useOfficeVisit` with realtime, inbox refresh and a 30-second poll) and `Frontend/src/components/visits/office-visit-card.tsx` on the existing request detail screen for both roles; the desk panel shows booked visits.
+- **Forecasts unchanged:** the queue estimate does not read appointment tables.
