@@ -3,7 +3,7 @@
     "name": "CAS-Assist",
     "slug": "CAS-Assist",
     "description": "AI-assisted academic information and helpdesk for the NEU College of Arts and Sciences.",
-    "version": "1.1.6",
+    "version": "1.1.7",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "casassist",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.daviddino.casassist",
-      "versionCode": 17,
+      "versionCode": 18,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#F3F6F4",

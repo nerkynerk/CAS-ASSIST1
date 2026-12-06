@@ -4,9 +4,9 @@
 **Branch:** `feat/office-visit-appointments`. Committed locally on 2026-12-06 as `24c1b05` (office visits) and `2cb4739` (this work), plus a follow-up commit with the database preflight, the undo script and the apply runbook (§10). Not pushed: this session's permission check refused the push.
 **Request:** the owner asked for "all the needed steps" from the plan to make the project ready for the defense.
 **Boundary:**
-- Everything was tested on isolated local databases only.
-- No hosted database, environment variable or deployment was changed.
-- No email was sent, and no APK was built.
+- Everything in §1–§10 was tested on isolated local databases only. No hosted database, environment variable or deployment was changed for it.
+- No email was sent.
+- **Later the same day (§11):** the owner applied the three migrations to the hosted database, the test website was redeployed, and a preview APK build was started. The test API was redeployed after the owner approved it.
 
 This report covers the work after `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`. Gap numbers (G-xx) refer to `docs/reviewer/WEB_FEATURE_GAP_ANALYSIS.md`.
 
@@ -157,7 +157,8 @@ The existing Student Registry import pattern and the `academic-ui` components (`
 ## 7. Outstanding
 
 **Owner actions**
-1. **Apply the three migrations to a hosted database** (owner action O12), following `docs/runbooks/APPLY_MIGRATIONS_2026-12-04.md` (§10). Prefer the separate test project (`docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`). Do not deploy the current frontend to a site whose database lacks them.
+1. ~~**Apply the three migrations to a hosted database** (owner action O12).~~ **Done on 2026-12-06** by the owner, on the hosted project that Production and the test website share (§11).
+1a. ~~**Approve the test API redeploy.**~~ **Done on 2026-12-06** (§11).
 2. **Push** the branch: `git push -u origin feat/office-visit-appointments`. The commits are made locally; this session's permission check refused the push. Never push to `main`.
 3. **Obtain the real data:**
    - the real class lists from the CAS office or the registrar;
@@ -168,7 +169,7 @@ The existing Student Registry import pattern and the `academic-ui` components (`
    - whether booked visits get priority over walk-ins;
    - where the evaluation runs;
    - whether to build G-05.
-5. **Test on a real phone:** the Android preview APK and a phone browser against the hosted test site, after step 1.
+5. **Test on a real phone:** install the Android preview APK 1.1.7 (§11), and open the hosted test site in a phone browser.
 6. **Run the evaluation** with the instrument (27 respondents), then score it with `npm run evaluate:iso25010`.
 
 **Engineering items left**
@@ -178,7 +179,10 @@ The existing Student Registry import pattern and the `academic-ui` components (`
 
 ## 8. Risks
 
-- **Deploying before the migrations:** the class rosters section and the estimate-accuracy line would show "unavailable" messages; the API maps the missing functions to 503. Request pages would also fail to load office visits.
+- **Deploying before the migrations:** the class rosters section and the estimate-accuracy line would show "unavailable" messages; the API maps the missing functions to 503. Request pages would also fail to load office visits. *Resolved for the hosted project on 2026-12-06 (§11).*
+- **Shared database:** the migrations are now on the database that Production also uses. Production still runs older code. That is safe because the migrations only add tables, functions and one trigger, and the two replaced functions keep their arguments and still return `jsonb`, now with extra keys. A Production deploy is still a separate decision.
+- **New website, old test API:** resolved on 2026-12-06, when the test API was redeployed (§11).
+- **Estimate snapshots on the shared database:** the test API now keeps the first start estimate a student sees for each open request. Viewing the test website as the test student does that too. It writes one row per request, by design.
 - **Imports are replaced per class:** a file that lists a class with fewer students removes the missing students from that class. The preview shows the counts first. Admin1 should keep each term's file.
 - **Estimate accuracy needs history:** with few opened requests, the error figures describe a handful of cases. Report N next to them in Chapter 4.
 - **Two staff respondents:** the staff column of the evaluation describes two people only. The instrument says so.
@@ -186,7 +190,9 @@ The existing Student Registry import pattern and the `academic-ui` components (`
 ## 9. Rollback
 
 - **Source:** the work is in two local commits on `feat/office-visit-appointments` (§10). To undo it, revert those commits. Nothing is on `main`.
-- **Database:** none of the three migrations is applied anywhere hosted yet. If they are applied and must be undone, run the tested undo script `Backend/supabase/rollback/202612040001-0003_down.sql` after a backup (§10).
+- **Test API:** point `cas-assist-api-test.vercel.app` back at `cas-assist-g2fi7p51r-nerkynerk.vercel.app` (§11).
+- **Test website:** point `cas-assist-test.vercel.app` back at the previous deployment, `cas-assist-3jvntultf-nerkynerk.vercel.app` (§11).
+- **Database:** the three migrations are applied on the hosted project (§11). If they must be undone, run the tested undo script `Backend/supabase/rollback/202612040001-0003_down.sql` after a backup (§10).
   - It drops what the three migrations created and restores the two functions and two constraints that `202612040001` replaced.
   - It deletes the office visits, bookable times, estimate snapshots and class roster import records they stored.
   - It does not remove the class assignments and enrollments an import already wrote. Those live in the existing `faculty_assignments` and `student_enrollments` tables.
@@ -214,3 +220,56 @@ The push was refused by the session's permission check and is left to the owner.
 **Not done:**
 - the hosted migrations themselves;
 - the deployment of the test website and the preview APK, which wait for the migrations.
+
+## 11. Follow-up on 2026-12-06: hosted update applied, test website and API redeployed, APK started
+
+**Database (done by the owner in the Supabase Dashboard, following the runbook):**
+- **Preflight before:** one row, `different column type | public.advising_ticket_pipeline.state | repository text, live lifecycle_state`. This is the expected row from runbook step 2; it was shown safe on a local copy typed the same way (155 suite checks passed).
+- **Applied** `202612040001`, `202612040002` and `202612040003`, in order, without errors.
+- **Preflight after:** 33 rows, the 32 "already exists" rows plus the same expected row. This is the result runbook step 4 asks for. The hosted project is shared by Production and the test website.
+
+**Checks re-run on the committed tree before deploying:**
+
+| Check | Result |
+|---|---|
+| Backend `npm run typecheck` | passed |
+| Backend `npx vitest run` | 14 files, 320 tests passed |
+| Frontend `npm run typecheck` | passed |
+
+**Test API (`cas-assist-api-test`): not redeployed.** The deploy was refused by this session's permission check, consistent with the standing rule that backend Preview deploys need the owner's approval each time. No other route was tried.
+- It still serves `cas-assist-g2fi7p51r-nerkynerk.vercel.app`, created on 2026-12-03, which predates the class roster routes and the estimate snapshot recording.
+- The frontend handles that: the Class rosters section shows an error with a Retry button, and the rest of the admin panel keeps working. The queue estimate still shows; only its snapshot is not kept.
+- **Then redeployed, after the owner approved it:**
+  - The git-visible files of `Backend/`, without any `.env` file or `.vercel/`, were deployed as a Preview: `cas-assist-5ee58vrdq-nerkynerk.vercel.app` (`dpl_Bjf5iBRbQvjr3X1LysCmkh9J5Nfk`).
+  - Checked before aliasing: `/api/health` returned 200. `/api/admin/registry/class-rosters` without a sign-in returned 401, so the new route exists and is protected.
+  - After aliasing `cas-assist-api-test.vercel.app`: `/api/health` returned 200, and a cross-origin preflight from the test website returned 204.
+  - The view-only check below was run again against the new API, with the same result.
+
+**Test website (`cas-assist-test.vercel.app`): redeployed** under the standing approval.
+- **Rollback point:** the previous deployment `cas-assist-3jvntultf-nerkynerk.vercel.app` (`dpl_DSinyhus4NwapEtB7TxFjDEphrJi`, 2026-12-04).
+- **Deployed:** the git-visible files of `Frontend/`, without any `.env` file, as a Preview built against `https://cas-assist-api-test.vercel.app`. The result is `cas-assist-335g68agt-nerkynerk.vercel.app` (`dpl_CpNiU9CK15fbLTzzFdNgASEtoxuV`).
+- **Bundle checked before aliasing:** it names the test API and the hosted Supabase project, and no local host. The only `127.0.0.1` is a library's list of allowed hosts.
+
+**View-only check on the live test website.** The test student and test staff accounts visited every route in a desktop browser, then opened the open request's detail page. The browser aborted every database or API write other than sign-in and read-only functions, so the check could not change data.
+
+| Role | Pages | Result |
+|---|---|---|
+| Student | 13 routes, plus the REQ-00019 detail page | All loaded. No failed request, no page error, no write attempted. The queue estimate answered "available". `/admin` and `/analytics` returned to Home, as designed for students. |
+| Staff | 18 routes and admin tabs, plus the REQ-00019 detail page | All loaded. No failed request, no page error, no write attempted. The new **Office visit** section loaded on the request ("Request an office visit"), which needs `202612040001`. `/chatbot` showed "Access restricted", as designed for staff. |
+
+**Not checked on the live website:**
+- **Class rosters and System analytics:** both are admin-only, and the test accounts have no admin. Admin1 should open both once on the test website.
+- **Phones:** no mobile browser and no device check was run.
+- Booking an office visit end to end was not run on the hosted site, because it writes data. It was verified on the local stack (`docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`).
+
+**Preview APK:**
+- `Frontend/app.json` was bumped to version `1.1.7`, versionCode `18`.
+- EAS build `4669f42c-a95b-49aa-8f39-7d3af640df40` (profile `preview`) started at 09:35 and **finished at 09:50**. Build page: https://expo.dev/accounts/nerkynerk/projects/CAS-Assist/builds/4669f42c-a95b-49aa-8f39-7d3af640df40 (the APK download is on that page).
+- **Checked after download:** the APK reports version 1.1.7, versionCode 18, package `com.daviddino.casassist` and SDK 57. Its bundle names the test API and the hosted Supabase project. It contains no service-role or secret key. The only `localhost` strings come from library and developer tooling text, and the 1.1.4 APK had them too.
+- **Not done:** installing it on a phone (owner action 5 in §7).
+
+**Rollback:**
+- **Website:** `vercel alias set cas-assist-3jvntultf-nerkynerk.vercel.app cas-assist-test.vercel.app`.
+- **Test API:** `vercel alias set cas-assist-g2fi7p51r-nerkynerk.vercel.app cas-assist-api-test.vercel.app`.
+- **Database:** see §9.
+- **APK:** Android does not install an older versionCode over a newer one. To go back, uninstall 1.1.7, then install the previous preview APK from the EAS build list.

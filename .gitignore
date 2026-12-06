@@ -18,6 +18,7 @@ web-build/
 
 # Local tooling state
 .claude/worktrees/
+.claude/settings.local.json
 *.log
 *.tsbuildinfo
 .DS_Store
