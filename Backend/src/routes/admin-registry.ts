@@ -192,6 +192,7 @@ for (const decision of ['confirm', 'cancel'] as const) {
 // rooms against the room list, and students through the registry; a faculty room change then reaches
 // exactly the enrolled students.
 const CLASS_ROSTERS_UNAVAILABLE = 'Class rosters are not available until the database update is applied.';
+const CLASS_REMOVAL_UNAVAILABLE = 'Removing classes is not available until the database update is applied.';
 
 const classRosterSchema = importSchema.extend({
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -228,6 +229,18 @@ adminRegistryRouter.get('/class-rosters', async (req, res) => {
   const context = await authorize(req, res, 'ordinary_admin');
   if (!context) return;
   const data = await call(res, 'class_roster_overview', { p_actor_id: context.actor_id, p_term_id: query.termId }, CLASS_ROSTERS_UNAVAILABLE);
+  if (data) send(res, data);
+});
+
+/** Archives a cancelled or mistaken class and ends its enrollments. Importing the class again restores it. */
+adminRegistryRouter.post('/class-rosters/classes/:id/remove', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const input = z.strictObject({ reason: z.string().trim().min(5).max(500) }).parse(req.body);
+  const context = await authorize(req, res, 'manage_registry');
+  if (!context) return;
+  const data = await call(res, 'class_roster_remove_class', {
+    p_actor_id: context.actor_id, p_assignment_id: id, p_reason: input.reason,
+  }, CLASS_REMOVAL_UNAVAILABLE);
   if (data) send(res, data);
 });
 

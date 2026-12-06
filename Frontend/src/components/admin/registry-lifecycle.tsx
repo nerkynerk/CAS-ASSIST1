@@ -177,7 +177,6 @@ export function SemesterView({ canManage, terms, refreshKey, onChanged }: {
 
   const gapTotal = data ? Object.values(data.gap_counts).reduce((sum, value) => sum + (value ?? 0), 0) : 0;
   const complete = Boolean(data?.term.roster_complete_at);
-  const isCurrent = data?.term.is_current === true;
 
   return (
     <>
@@ -194,7 +193,7 @@ export function SemesterView({ canManage, terms, refreshKey, onChanged }: {
                 <Text {...heading(2)} style={[panelStyles.title, { color: colors.navy }]}>{data.term.label}</Text>
                 <Text style={[panelStyles.body, { color: colors.textSecondary }]}>
                   {complete
-                    ? `Roster confirmed complete ${formatDateTime(data.term.roster_complete_at)}.${isCurrent ? ' Students not enrolled this term no longer have active access.' : ''}`
+                    ? `Roster confirmed complete ${formatDateTime(data.term.roster_complete_at)}.${gapTotal ? ' Select the students below to end their access.' : ''}`
                     : 'The roster is not confirmed complete yet, so no one loses access because of it.'}
                 </Text>
               </View>
@@ -210,7 +209,7 @@ export function SemesterView({ canManage, terms, refreshKey, onChanged }: {
                   <View style={[styles.confirmBox, { backgroundColor: colors.surfaceMuted }]}>
                     <Text style={[panelStyles.body, { color: colors.text }]}>
                       Confirm only when the Registrar says this roster lists every CAS student for the term.
-                      {isCurrent && gapTotal ? ` ${gapTotal} ${gapTotal === 1 ? 'student' : 'students'} below will lose active access right away.` : ''}
+                      {' '}Confirming removes no one: afterwards you choose which students below lose access.
                     </Text>
                     <TextField label="Reason for the audit log" value={reason} onChangeText={setReason} editable={!busy}
                       placeholder="Final enrollment list received from the Registrar" />

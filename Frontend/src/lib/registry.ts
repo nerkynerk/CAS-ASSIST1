@@ -374,6 +374,20 @@ export interface ClassRosterResult {
   problems: ClassRosterProblem[];
 }
 
+/** A class saved for the term, as the overview lists it. */
+export interface TermClass {
+  id: string;
+  subject_code: string;
+  section_code: string;
+  subject_title: string;
+  faculty_name: string | null;
+  room: string | null;
+  days: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  students: number;
+}
+
 export interface ClassRosterOverview {
   term: ClassRosterTerm;
   classes: number;
@@ -381,6 +395,8 @@ export interface ClassRosterOverview {
   enrollments: number;
   imports: { id: string; file_name: string; imported_at: string; imported_by: string | null; rows: number; classes: number;
     enrolled: number; dropped: number; skipped: number }[];
+  /** Absent until database update 202612060001 is applied. */
+  class_list?: TermClass[];
 }
 
 export const fetchClassRosters = (termId: string) =>
@@ -396,6 +412,11 @@ export async function previewClassRoster(termId: string, file: PickedFile) {
 
 export const applyClassRoster = (input: { termId: string; fileName: string; csv: string; sha256: string }) =>
   apiPost<{ result: ClassRosterResult; ignoredColumns: string[] }>('/api/admin/registry/class-rosters/apply', input);
+
+/** Archives a cancelled or mistaken class and ends its enrollments (Admin1). Importing it again restores it. */
+export const removeTermClass = (classId: string, reason: string) =>
+  apiPost<{ id: string; subject_code: string; section_code: string; removed: boolean; enrollments_ended: number }>(
+    `/api/admin/registry/class-rosters/classes/${encodeURIComponent(classId)}/remove`, { reason });
 
 export const downloadClassTemplate = () =>
   apiDownload('/api/admin/registry/class-rosters/template.csv', 'cas-class-roster-template.csv');

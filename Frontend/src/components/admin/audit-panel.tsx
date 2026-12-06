@@ -28,6 +28,7 @@ const ENTITY_LABEL: Record<string, string> = {
   campus_room: 'Room',
   spatial_log: 'Room change',
   knowledge_document: 'Knowledge document',
+  class_assignment: 'Class',
 };
 
 const ACCOUNT_ACTION: Record<string, string> = {
@@ -135,7 +136,7 @@ export function AuditPanel() {
       <View style={panelStyles.toolbar}>
         <SearchField value={search} onChangeText={setSearch} placeholder="Search by record, action or person" label="Search the audit trail" style={panelStyles.search} />
         <FilterChips label="Audit trail" value={source} onChange={setSource} options={[
-          { value: 'requests', label: 'Advising requests' }, { value: 'records', label: 'Documents, notices and rooms' }, { value: 'accounts', label: 'Accounts' },
+          { value: 'requests', label: 'Advising requests' }, { value: 'records', label: 'Documents, notices, rooms and classes' }, { value: 'accounts', label: 'Accounts' },
         ]} />
       </View>
       {error ? <Notice tone="error" message={error} action={{ label: 'Retry', onPress: () => { void load(); } }} /> : null}

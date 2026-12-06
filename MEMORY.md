@@ -298,4 +298,14 @@ The user asked for the interface to follow three dashboard references and to use
   - Preflight before: the one expected `advising_ticket_pipeline.state` row. Hosted types this column `lifecycle_state`; the repository uses text. It is safe because the new SQL only compares it with `'active'`.
   - Preflight after: 33 rows.
 - **Test website redeployed** (`cas-assist-335g68agt`; rollback `cas-assist-3jvntultf`) and checked view-only, with writes aborted in the browser. Preview APK 1.1.7 (versionCode 18) was built on EAS (build `4669f42c`).
+
+## 25. Class removal, current-term schedules, manual term clearing — 2026-12-06
+
+`[OWNER DECISION]` Report: `docs/reviewer/CLASS_REMOVAL_AND_CURRENT_TERM_2026-12-06.md`. Details: PRD §15.
+
+- **End-of-term clearing stays manual.** The semester access gate (`202611280015`) is not to be applied. Reason given to the owner: a gated student loses even read access to their own history and is not notified, while "End access" makes the account read-only and notifies them.
+- **Class removal archives, never deletes.** Room-change history points at the class, and re-importing restores it. Students are not notified (the owner did not ask for it; recommended because the office announces cancellations).
+- **Current term decides schedules.** "Outdated" classes need no per-class cleanup: marking the next term current takes the old term's classes off schedules and blocks room changes on them. With no term marked current nothing changes, so the update cannot blank schedules on a project without terms.
+- **Term reconciliation wording fixed.** It had described the gate as active ("will lose active access right away"); it now says confirming removes no one.
+- **Not applied or deployed.** The frontend depends on `202612060001`, so per the deploy rule nothing goes to the test website until the owner applies it (O14) and approves a test API redeploy.
 - **Test API redeployed (2026-12-06):** the first attempt was refused by the session's permission check. The owner then approved it explicitly. It is now `cas-assist-5ee58vrdq`; rollback `cas-assist-g2fi7p51r`.

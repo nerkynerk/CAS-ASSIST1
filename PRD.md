@@ -248,6 +248,8 @@ The team approved optional multilingual category suggestions for structured stud
   - The preview shows every class and every refused row before anything is saved. A file with any refused row cannot be applied, and only the file that was previewed can be applied.
   - Applying creates the teaching assignments and enrollments that FR-13 and FR-14 depend on. Re-importing a class replaces its student list. Admin2 can view the result but cannot import.
   - The real class lists must still come from the CAS office or the registrar. The team must not invent them (RULES §1 item 4).
+  - *Owner decision 2026-12-06 (migration `202612060001`, local only so far):* Admin1 can **remove** a cancelled or mistaken class, with a reason. The class is archived, not deleted, its enrollments end, the removal is audited, and students are not notified. Importing the class again restores it. Schedules and room changes cover only the term marked current, so last term's classes leave schedules and cannot reach last term's students; with no term marked current, every active class counts as before.
+  - *Owner decision 2026-12-06:* end-of-term clearing of students who are not enrolled **stays manual** (Term reconciliation → End access). The semester access gate (`202611280015`) is not applied.
 - **FR-18 (G-02, G-03 in part): System analytics reads only figures the database returns.**
   - The four figures that always showed 0 now show real values.
   - All-time figures are labelled "since the start".

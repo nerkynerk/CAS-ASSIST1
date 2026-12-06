@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { ActionButton, EmptyState, FilterChips, ListCard, Notice, SectionHeader, StatStrip, StatusBadge, SurfaceCard, heading } from '@/components/ui/academic-ui';
+import {
+  ActionButton, EmptyState, FilterChips, ListCard, Notice, SectionHeader, StatStrip, StatusBadge, SurfaceCard, TextField, heading,
+} from '@/components/ui/academic-ui';
+import { Disclosure } from '@/components/ui/disclosure';
 import { Radius, Spacing } from '@/constants/theme';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
@@ -12,11 +15,13 @@ import {
   downloadClassTemplate,
   fetchClassRosters,
   previewClassRoster,
+  removeTermClass,
   type AcademicTerm,
   type ClassRosterClass,
   type ClassRosterOverview,
   type ClassRosterProblem,
   type ClassRosterResult,
+  type TermClass,
 } from '@/lib/registry';
 import { formatDateTime } from '@/lib/tickets';
 
@@ -154,7 +159,8 @@ export function ClassRostersView({ canManage, terms, refreshKey }: { canManage: 
             <Text style={[panelStyles.body, { color: colors.text }]}>block_code, room</Text>
             <Text style={[panelStyles.meta, { color: colors.textSecondary }]}>
               Write days like MWF, TTh or Monday, and times like 09:00 or 1:30 PM. Importing a class again replaces its list:
-              students the new file no longer lists leave that class. Classes not in the file are left alone.
+              students the new file no longer lists leave that class. Classes not in the file are left alone; to take one off,
+              use Remove under Classes in this term.
             </Text>
           </View>
           <View style={panelStyles.actionRow}>
@@ -168,7 +174,118 @@ export function ClassRostersView({ canManage, terms, refreshKey }: { canManage: 
         <Notice tone="info" message="Only the primary administrator can import class rosters." />
       )}
 
+      {overview?.class_list && !preview ? (
+        <TermClasses classes={overview.class_list} hasImports={overview.imports.length > 0} canManage={canManage}
+          scheduleNote={scheduleNote(terms.find(term => term.is_current), termId)}
+          onRemoved={() => { setError(null); setMessage(null); void load(); }} />
+      ) : null}
+
       {overview && !preview ? <ImportHistory imports={overview.imports} /> : null}
+    </View>
+  );
+}
+
+/** Schedules show only the current term's classes, or every class while no term is current. */
+function scheduleNote(current: AcademicTerm | undefined, termId: string) {
+  if (!current) return 'On faculty and student schedules, because no term is marked current.';
+  if (current.id === termId) return 'On faculty and student schedules now.';
+  return `Not on anyone's schedule: only ${current.label} classes appear there. They stay here as a record.`;
+}
+
+function TermClasses({ classes, hasImports, canManage, scheduleNote: note, onRemoved }: {
+  classes: TermClass[];
+  hasImports: boolean;
+  canManage: boolean;
+  scheduleNote: string;
+  onRemoved: () => void;
+}) {
+  const { colors } = useAppTheme();
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Shown beside the list, where the administrator is looking, rather than at the top of the tab.
+  const [done, setDone] = useState<string | null>(null);
+
+  function startRemoving(id: string) {
+    setRemovingId(id);
+    setReason('');
+    setError(null);
+    setDone(null);
+  }
+
+  async function remove(item: TermClass) {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await removeTermClass(item.id, reason.trim());
+      const name = `${item.subject_code} ${item.section_code}`;
+      setRemovingId(null);
+      setDone(result.removed
+        ? `Removed ${name}. ${result.enrollments_ended ? `${plural(result.enrollments_ended, 'student', 'students')} left the class.` : 'No students were enrolled.'}`
+        : `${name} was already removed.`);
+      onRemoved();
+    } catch (cause) {
+      setError(describeError(cause, 'The class could not be removed.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Nothing to show for a term with no classes and no imports; the import history explains what to do.
+  if (!classes.length && !hasImports && !done) return null;
+
+  return (
+    <View style={styles.stack}>
+      <SectionHeader title="Classes in this term" description={note} />
+      {done ? <Notice tone="success" message={done} /> : null}
+      {classes.length ? (
+        <ListCard>
+          {classes.map(item => (
+            <View key={item.id} style={panelStyles.row}>
+              <View style={panelStyles.cardTop}>
+                <View style={panelStyles.cardTitleGroup}>
+                  <Text style={[panelStyles.name, { color: colors.navy }]}>{item.subject_code} {item.section_code}: {item.subject_title}</Text>
+                  <Text style={[panelStyles.meta, { color: colors.textSecondary }]}>
+                    {[item.faculty_name, item.days && item.starts_at && item.ends_at ? `${item.days} ${item.starts_at} to ${item.ends_at}` : null,
+                      item.room ?? 'no room listed'].filter(Boolean).join(', ')}
+                  </Text>
+                </View>
+                <View style={panelStyles.badges}>
+                  <StatusBadge label={plural(item.students, 'student', 'students')} tone="navy" />
+                  {canManage && removingId !== item.id ? (
+                    <ActionButton label="Remove" variant="danger" size="sm" accessibilityLabel={`Remove ${item.subject_code} ${item.section_code}`}
+                      onPress={() => startRemoving(item.id)} disabled={busy} />
+                  ) : null}
+                </View>
+              </View>
+              <Disclosure open={removingId === item.id} gap={10}>
+                <View style={[styles.box, { backgroundColor: colors.surfaceMuted }]}>
+                  <Text style={[panelStyles.body, { color: colors.text }]}>
+                    Remove {item.subject_code} {item.section_code}? {item.students
+                      ? `Its ${plural(item.students, 'student leaves', 'students leave')} the class, and it leaves ${item.students === 1 ? 'their schedule' : 'their schedules'} and the faculty member's.`
+                      : 'It leaves the faculty member\'s schedule.'}
+                    {' '}Students are not notified. Nothing is deleted: import the class again to bring it back.
+                  </Text>
+                  {error ? <Notice tone="error" message={error} /> : null}
+                  <TextField label="Reason for the audit log" value={reason} onChangeText={setReason} editable={!busy}
+                    placeholder="Class cancelled by the dean's office" />
+                  <View style={panelStyles.actionRow}>
+                    <ActionButton label="Remove class" variant="danger" onPress={() => { void remove(item); }}
+                      loading={busy} disabled={reason.trim().length < 5} />
+                    <ActionButton label="Go back" variant="ghost" onPress={() => setRemovingId(null)} disabled={busy} />
+                  </View>
+                </View>
+              </Disclosure>
+            </View>
+          ))}
+        </ListCard>
+      ) : (
+        <Text style={[panelStyles.meta, { color: colors.textSecondary }]}>No classes are saved for this term.</Text>
+      )}
+      {classes.length === 500 ? (
+        <Text style={[panelStyles.meta, { color: colors.textSecondary }]}>The first 500 classes are shown.</Text>
+      ) : null}
     </View>
   );
 }

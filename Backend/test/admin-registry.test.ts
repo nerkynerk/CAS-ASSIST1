@@ -360,5 +360,34 @@ describe('student registry routes (mocked Supabase, local HTTP only)', () => {
       const blocked = await request('POST', '/class-rosters/apply', { termId, fileName: 'classes.csv', csv: classCsv, sha256 });
       expect(blocked.status).toBe(409);
     });
+
+    it('lets only Admin1 remove a class, with a reason, and explains a missing database update', async () => {
+      const classId = 'ed000000-0000-4000-8000-0000000000cc';
+      const remove = (id: string, body: unknown) => request('POST', `/class-rosters/classes/${id}/remove`, body);
+      expect((await remove(classId, { reason: 'no' })).status).toBe(400);
+      expect((await remove(classId, {})).status).toBe(400);
+      expect((await remove('not-a-class', { reason: 'Class cancelled by the dean' })).status).toBe(400);
+      expect(registryCalls('class_roster_remove_class')).toHaveLength(0);
+
+      registryResult = { data: { id: classId, removed: true, enrollments_ended: 2 }, error: null };
+      const removed = await remove(classId, { reason: '  Class cancelled by the dean ' });
+      expect(removed.status).toBe(200);
+      expect(await removed.json()).toMatchObject({ removed: true, enrollments_ended: 2 });
+      expect(registryCalls('class_roster_remove_class')[0]?.[1]).toEqual({
+        p_actor_id: primaryId, p_assignment_id: classId, p_reason: 'Class cancelled by the dean',
+      });
+
+      actor = { id: delegatedId, role: 'super_admin', level: 'delegated' };
+      expect((await remove(classId, { reason: 'Class cancelled by the dean' })).status).toBe(403);
+      expect(registryCalls('class_roster_remove_class')).toHaveLength(1);
+
+      actor = { id: primaryId, role: 'super_admin', level: 'primary' };
+      registryResult = { data: null, error: { code: 'P0002', message: 'Class not found' } };
+      expect((await remove(classId, { reason: 'Class cancelled by the dean' })).status).toBe(404);
+      registryResult = { data: null, error: { code: 'PGRST202' } };
+      const unavailable = await remove(classId, { reason: 'Class cancelled by the dean' });
+      expect(unavailable.status).toBe(503);
+      expect((await unavailable.json()).error).toMatch(/Removing classes is not available/);
+    });
   });
 });
