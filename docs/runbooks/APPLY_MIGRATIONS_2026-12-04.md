@@ -30,6 +30,13 @@ Run `Backend/supabase/preflight/202612040001-0003_preflight.sql`.
 
 The preflight accepts the hosted names `rbac_role_tier` and `lifecycle_state` for the role and lifecycle types.
 
+**Expected on the hosted project:** one row, `different column type | public.advising_ticket_pipeline.state | repository text, live lifecycle_state`. It is safe, verified on 2026-12-06:
+- A local copy was built with this column typed as on hosted. The preflight gave the same single row.
+- On that copy, the three migrations applied, and their SQL suites plus the older ticket, desk, queue and class suites all passed (155 checks).
+- The new SQL only compares this column with `'active'`, a valid label of the hosted type.
+
+Any other row is still a stop.
+
 ## 3. Apply the three migrations, in order
 
 Run each file in full, one per query, in this order:
@@ -45,7 +52,7 @@ Each file starts with `begin;` and ends with `commit;`. If one fails, nothing fr
 
 ## 4. Check
 
-Run the preflight from step 2 again. Now it must return **exactly 32 rows, all "already exists"**: the tables and functions the three migrations created. Any other kind of row means something is wrong; send it to Claude.
+Run the preflight from step 2 again. Now it must return the 32 **"already exists"** rows (the tables and functions the three migrations created), plus the one expected `advising_ticket_pipeline.state` row from step 2: **33 rows on the hosted project**. Any other kind of row means something is wrong; send it to Claude.
 
 Then tell Claude. Claude will:
 - verify read-only on the website that the request pages, Class rosters and System analytics load;
