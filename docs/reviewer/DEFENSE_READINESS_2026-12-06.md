@@ -1,7 +1,7 @@
 # Defense readiness: class rosters, analytics, estimate accuracy and the evaluation instrument
 
 **Date:** 2026-12-06
-**Branch:** `feat/office-visit-appointments`. Not committed. The earlier office-visit files are staged; this work is unstaged.
+**Branch:** `feat/office-visit-appointments`. Committed locally on 2026-12-06 as `24c1b05` (office visits) and `2cb4739` (this work), plus a follow-up commit with the database preflight, the undo script and the apply runbook (§10). Not pushed: this session's permission check refused the push.
 **Request:** the owner asked for "all the needed steps" from the plan to make the project ready for the defense.
 **Boundary:**
 - Everything was tested on isolated local databases only.
@@ -157,8 +157,8 @@ The existing Student Registry import pattern and the `academic-ui` components (`
 ## 7. Outstanding
 
 **Owner actions**
-1. **Apply the three migrations to a hosted database** (owner action O12): `202612040001`, `0002`, `0003`, in order and after a backup. Prefer the separate test project (`docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`). Do not deploy the current frontend to a site whose database lacks them.
-2. **Commit and push.** The session's permission check refused both, so the owner must run them. Never push to `main`.
+1. **Apply the three migrations to a hosted database** (owner action O12), following `docs/runbooks/APPLY_MIGRATIONS_2026-12-04.md` (§10). Prefer the separate test project (`docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`). Do not deploy the current frontend to a site whose database lacks them.
+2. **Push** the branch: `git push -u origin feat/office-visit-appointments`. The commits are made locally; this session's permission check refused the push. Never push to `main`.
 3. **Obtain the real data:**
    - the real class lists from the CAS office or the registrar;
    - the official handbook, memos and procedures (`docs/runbooks/CAS_KNOWLEDGE_INTAKE.md`).
@@ -185,19 +185,32 @@ The existing Student Registry import pattern and the `academic-ui` components (`
 
 ## 9. Rollback
 
-- **Source:** nothing is committed. To undo this work alone, revert the unstaged changes and delete the new files listed in §3, keeping the staged office-visit files. Do not run `git checkout .` on the whole tree: it would also discard the office-visit work.
-- **Database:** neither migration is applied anywhere hosted. If one is applied and must be undone, run the statements below in the SQL Editor, after a backup. Both migrations only add objects and replace nothing that existed before.
-  ```sql
-  -- 202612040003
-  drop function if exists public.class_roster_overview(uuid, uuid);
-  drop function if exists public.class_roster_import(uuid, uuid, text, text, jsonb, boolean);
-  drop function if exists cas_internal.class_row_creates_class(text);
-  drop function if exists cas_internal.day_pattern_is_clear(text);
-  drop function if exists cas_internal.try_time(text);
-  drop table if exists public.class_roster_imports;
-  -- 202612040002
-  drop function if exists public.get_queue_estimate_accuracy(integer);
-  drop function if exists public.record_queue_estimate(uuid, uuid, integer, numeric, timestamptz, integer, jsonb);
-  drop table if exists public.queue_estimate_snapshots;
-  ```
-  Rolling back `0003` does not remove the class assignments and enrollments an import already wrote. Those live in the existing `faculty_assignments` and `student_enrollments` tables.
+- **Source:** the work is in two local commits on `feat/office-visit-appointments` (§10). To undo it, revert those commits. Nothing is on `main`.
+- **Database:** none of the three migrations is applied anywhere hosted yet. If they are applied and must be undone, run the tested undo script `Backend/supabase/rollback/202612040001-0003_down.sql` after a backup (§10).
+  - It drops what the three migrations created and restores the two functions and two constraints that `202612040001` replaced.
+  - It deletes the office visits, bookable times, estimate snapshots and class roster import records they stored.
+  - It does not remove the class assignments and enrollments an import already wrote. Those live in the existing `faculty_assignments` and `student_enrollments` tables.
+
+## 10. Follow-up on 2026-12-06: preparing the hosted database update
+
+The owner asked for the remaining steps, including the database updates, to be done with computer use.
+- **Not available:** computer use was not connected in this session.
+- **No credentials:** the backend's `.env` holds only the REST service key, which cannot change the schema, and the Supabase CLI is not signed in.
+- **Result:** the migrations could not be applied from here, and no other route around that was tried. Instead, the update was made ready and checkable:
+
+| File | What it does | How it was tested |
+|---|---|---|
+| `Backend/supabase/preflight/202612040001-0003_preflight.sql` | Read-only. Lists everything the three migrations rely on that the database lacks: 141 columns in 13 tables and 20 functions. Also lists any of the 32 objects they create that already exist, and a kind constraint under an unexpected name, which would otherwise silently keep refusing the new values. Accepts the hosted names `rbac_role_tier` and `lifecycle_state`. | Generated from a local copy built from the 34 migrations before `202612040001`. On that copy: 0 rows. On a fully migrated copy: exactly the 32 "already exists" rows. With a renamed constraint: both constraint problems reported. |
+| `Backend/supabase/rollback/202612040001-0003_down.sql` | Undoes all three migrations. | Generated from a schema diff of the before and after copies (6 new tables, 26 new functions, 2 replaced functions, 3 new triggers, 2 replaced constraints). Applied to the after copy, it left a schema identical to the before copy, including function grants. |
+| `docs/runbooks/APPLY_MIGRATIONS_2026-12-04.md` | Owner steps: back up, preflight, apply in order, re-run the preflight as the check, undo if needed. | Reviewed against the files above. |
+
+**Commits:**
+- `24c1b05`, the office-visit work;
+- `2cb4739`, this report's work;
+- one follow-up commit with these three files.
+
+The push was refused by the session's permission check and is left to the owner.
+
+**Not done:**
+- the hosted migrations themselves;
+- the deployment of the test website and the preview APK, which wait for the migrations.

@@ -292,4 +292,5 @@ The user asked for the interface to follow three dashboard references and to use
   - whether booked office visits get priority over walk-ins;
   - evaluating on a separate test project or on Production with synthetic records.
 - **Local check boundary:** the local web build must be exported with `--clear`. One export without it kept the hosted Supabase address from a cached bundle. The browser check's host block stopped every request to it, so nothing hosted was reached.
-- **Branch:** `feat/office-visit-appointments`. The office-visit files are staged; this work is unstaged. Not committed: commit and push were refused by the session's permission check and need the owner.
+- **Branch:** `feat/office-visit-appointments`. Committed locally on 2026-12-06 (`24c1b05` office visits, `2cb4739` this work, then the database preflight, undo script and apply runbook). Not pushed: the session's permission check refused the push.
+- **Hosted update prepared, not applied:** computer use was not connected, the backend `.env` has no schema-changing credential and the Supabase CLI is not signed in. The owner applies the three migrations with `docs/runbooks/APPLY_MIGRATIONS_2026-12-04.md`. The read-only preflight doubles as the post-apply check, with exactly 32 "already exists" rows. The undo script is round-trip tested.
