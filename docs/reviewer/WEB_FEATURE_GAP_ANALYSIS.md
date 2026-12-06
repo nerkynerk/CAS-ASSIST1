@@ -9,6 +9,16 @@
 > - **C2 resolved:** the closed-domain AI assistant and its "Ask CAS staff" escalation stay. G-04 (provisional, non-CAS knowledge) is unchanged and still open.
 > - **C1 resolved, G-06 addressed in a narrow form:** appointment scheduling is included as office visits booked from an existing advising request. Implemented on branch `feat/office-visit-appointments` and tested on isolated local databases; not applied to the hosted database or deployed. See `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.
 
+> **Update 2026-12-06:** later work changed the status of several gaps.
+> - **Implemented and tested locally:** not applied to the hosted database or deployed (migrations `202612040002` and `202612040003`). Report: `docs/reviewer/DEFENSE_READINESS_2026-12-06.md`.
+>   - **G-01:** Admin1 class-roster import, with preview and Admin1-only apply.
+>   - **G-02:** analytics reads the fields the database returns.
+>   - **G-08:** estimate accuracy is stored and reported.
+>   - **G-18:** the evaluation instrument and scoring script are ready. No responses have been collected.
+> - **G-03 is still Partial.** Done: all-time figures are labelled "since the start", the queue figures for the chosen period are in office hours, and the busiest times are shown. Not done: a per-category view.
+> - **G-04 and G-17 now have owner procedures, and no code was needed:** `docs/runbooks/CAS_KNOWLEDGE_INTAKE.md` and `docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`. Both stay open until the owner acts.
+> - **G-05 is deferred.** In-app personnel invitations touch account creation and the sign-in boundary. The interim route (a Dashboard account, then an Admin1 role change under Accounts) is covered by the database tests but untried on a hosted project.
+
 ## How to read this report
 
 **Status**

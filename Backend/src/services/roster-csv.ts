@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 
 /**
- * Registrar roster CSV handling (specification section 10). This module only
- * checks the file's structure; the database validates and classifies every
- * value, so the rules live in one place whatever calls them.
+ * Registrar roster and class roster CSV handling (specification section 10,
+ * gap G-01). This module only checks each file's structure; the database
+ * validates and classifies every value, so the rules live in one place
+ * whatever calls them.
  */
 
 export const ROSTER_COLUMNS = [
@@ -21,12 +22,33 @@ export const MAX_ROSTER_ROWS = 5000;
 export const MAX_ROSTER_CHARACTERS = 900_000;
 const MAX_FIELD_LENGTH = 200;
 
-export type RosterRow = { row_number: number } & Record<RosterColumn, string>;
+export type CsvRow<C extends string> = { row_number: number } & Record<C, string>;
+export type RosterRow = CsvRow<RosterColumn>;
 
-export interface ParsedRoster {
-  rows: RosterRow[];
+export interface ParsedCsv<C extends string> {
+  rows: CsvRow<C>[];
   sha256: string;
   ignoredColumns: string[];
+}
+export type ParsedRoster = ParsedCsv<RosterColumn>;
+
+/** One row per student per class. Classes are grouped by subject code and section. */
+export const CLASS_ROSTER_COLUMNS = [
+  'subject_code', 'subject_title', 'section_code', 'block_code', 'faculty_email', 'days', 'start_time', 'end_time',
+  'room', 'student_number',
+] as const;
+export type ClassRosterColumn = (typeof CLASS_ROSTER_COLUMNS)[number];
+export const CLASS_ROSTER_REQUIRED_COLUMNS: readonly ClassRosterColumn[] = [
+  'subject_code', 'subject_title', 'section_code', 'faculty_email', 'days', 'start_time', 'end_time', 'student_number',
+];
+export type ParsedClassRoster = ParsedCsv<ClassRosterColumn>;
+
+interface TableSpec<C extends string> {
+  columns: readonly C[];
+  required: readonly C[];
+  /** What one data row is, in messages: "students" or "rows". */
+  unit: string;
+  tooLarge: string;
 }
 
 export class RosterFileError extends Error {
@@ -80,12 +102,10 @@ function headerName(value: string): string {
   return value.trim().toLowerCase().replace(/[\s-]+/g, '_');
 }
 
-export function parseRosterCsv(input: string): ParsedRoster {
+function parseTable<C extends string>(input: string, spec: TableSpec<C>): ParsedCsv<C> {
   const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
   if (!text.trim()) throw new RosterFileError('The file is empty.');
-  if (text.length > MAX_ROSTER_CHARACTERS) {
-    throw new RosterFileError('The file is too large. Split the roster into files of at most 5,000 students.');
-  }
+  if (text.length > MAX_ROSTER_CHARACTERS) throw new RosterFileError(`The file is too large. ${spec.tooLarge}`);
   if (text.includes('\u0000') || text.includes('�')) {
     throw new RosterFileError('The file is not readable text. Save it from the spreadsheet as "CSV UTF-8" and try again.');
   }
@@ -95,11 +115,11 @@ export function parseRosterCsv(input: string): ParsedRoster {
   const columns = header.fields.map(headerName);
   const duplicateColumn = columns.find((column, index) => column && columns.indexOf(column) !== index);
   if (duplicateColumn) throw new RosterFileError(`The column "${duplicateColumn}" appears more than once.`);
-  const missing = REQUIRED_COLUMNS.filter(column => !columns.includes(column));
+  const missing = spec.required.filter(column => !columns.includes(column));
   if (missing.length) throw new RosterFileError(`Missing required columns: ${missing.join(', ')}.`);
-  if (!records.length) throw new RosterFileError('The file has a header but no students.');
+  if (!records.length) throw new RosterFileError(`The file has a header but no ${spec.unit}.`);
   if (records.length > MAX_ROSTER_ROWS) {
-    throw new RosterFileError(`The file has ${records.length.toLocaleString('en-US')} students; the limit is 5,000 per file.`);
+    throw new RosterFileError(`The file has ${records.length.toLocaleString('en-US')} ${spec.unit}; the limit is 5,000 per file.`);
   }
 
   const malformed = records.filter(record => record.fields.length !== columns.length);
@@ -111,12 +131,12 @@ export function parseRosterCsv(input: string): ParsedRoster {
     );
   }
 
-  const known = new Set<string>(ROSTER_COLUMNS);
+  const known = new Set<string>(spec.columns);
   const rows = records.map(record => {
-    const row = { row_number: record.line } as RosterRow;
-    for (const column of ROSTER_COLUMNS) row[column] = '';
+    const row = { row_number: record.line } as CsvRow<C>;
+    for (const column of spec.columns) (row as Record<C, string>)[column] = '';
     columns.forEach((column, index) => {
-      if (known.has(column)) row[column as RosterColumn] = (record.fields[index] ?? '').trim().slice(0, MAX_FIELD_LENGTH);
+      if (known.has(column)) (row as Record<C, string>)[column as C] = (record.fields[index] ?? '').trim().slice(0, MAX_FIELD_LENGTH);
     });
     return row;
   });
@@ -126,6 +146,20 @@ export function parseRosterCsv(input: string): ParsedRoster {
     sha256: createHash('sha256').update(text, 'utf8').digest('hex'),
     ignoredColumns: columns.filter(column => column && !known.has(column)),
   };
+}
+
+export function parseRosterCsv(input: string): ParsedRoster {
+  return parseTable(input, {
+    columns: ROSTER_COLUMNS, required: REQUIRED_COLUMNS, unit: 'students',
+    tooLarge: 'Split the roster into files of at most 5,000 students.',
+  });
+}
+
+export function parseClassRosterCsv(input: string): ParsedClassRoster {
+  return parseTable(input, {
+    columns: CLASS_ROSTER_COLUMNS, required: CLASS_ROSTER_REQUIRED_COLUMNS, unit: 'rows',
+    tooLarge: 'Split it into files of at most 5,000 rows.',
+  });
 }
 
 /** A spreadsheet cell that cannot be interpreted as a formula. */
@@ -140,3 +174,4 @@ export function toCsv(header: readonly string[], rows: readonly unknown[][]): st
 }
 
 export const ROSTER_TEMPLATE = toCsv(ROSTER_COLUMNS, []);
+export const CLASS_ROSTER_TEMPLATE = toCsv(CLASS_ROSTER_COLUMNS, []);

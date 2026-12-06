@@ -296,4 +296,69 @@ describe('student registry routes (mocked Supabase, local HTTP only)', () => {
     });
     expect(push.deliver).toHaveBeenCalled();
   });
+
+  describe('class rosters (G-01)', () => {
+    const CLASS_HEADER = 'subject_code,subject_title,section_code,block_code,faculty_email,days,start_time,end_time,room,student_number';
+    const classCsv = `${CLASS_HEADER}\nPSY 101,General Psychology,A,A,teacher@neu.edu.ph,MWF,09:00,10:00,CAS 101,26-10001-001\n`;
+    const preview = async () => {
+      const res = await request('POST', '/class-rosters/preview', { termId, fileName: 'classes.csv', csv: classCsv });
+      expect(res.status).toBe(200);
+      return registryCalls('class_roster_import')[0]?.[1] as Record<string, unknown>;
+    };
+
+    it('previews a class roster without applying it', async () => {
+      registryResult = { data: { applied: false, rows: 1, ready: 1 }, error: null };
+      const args = await preview();
+      expect(args).toMatchObject({ p_actor_id: primaryId, p_term_id: termId, p_file_name: 'classes.csv', p_apply: false });
+      expect(args.p_file_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(args.p_rows).toEqual([expect.objectContaining({
+        row_number: 2, subject_code: 'PSY 101', faculty_email: 'teacher@neu.edu.ph', days: 'MWF', room: 'CAS 101', student_number: '26-10001-001',
+      })]);
+    });
+
+    it('applies only the file that was previewed', async () => {
+      const { p_file_sha256: sha256 } = await preview();
+      expect((await request('POST', '/class-rosters/apply', { termId, fileName: 'classes.csv', csv: classCsv })).status).toBe(400);
+      const changed = await request('POST', '/class-rosters/apply', {
+        termId, fileName: 'classes.csv', csv: classCsv.replace('CAS 101', 'CAS 205'), sha256,
+      });
+      expect(changed.status).toBe(409);
+      expect((await changed.json()).error).toMatch(/changed after the preview/);
+      expect(registryCalls('class_roster_import')).toHaveLength(1);
+      const applied = await request('POST', '/class-rosters/apply', { termId, fileName: 'classes.csv', csv: classCsv, sha256 });
+      expect(applied.status).toBe(200);
+      expect(registryCalls('class_roster_import')[1]?.[1]).toMatchObject({ p_apply: true, p_file_sha256: sha256 });
+    });
+
+    it('keeps class roster changes with Admin1 and lets Admin2 read the overview', async () => {
+      actor = { id: delegatedId, role: 'super_admin', level: 'delegated' };
+      expect((await request('POST', '/class-rosters/preview', { termId, fileName: 'classes.csv', csv: classCsv })).status).toBe(403);
+      expect((await request('POST', '/class-rosters/apply', { termId, fileName: 'classes.csv', csv: classCsv, sha256: 'a'.repeat(64) })).status).toBe(403);
+      expect(registryCalls('class_roster_import')).toHaveLength(0);
+      registryResult = { data: { classes: 2, enrollments: 3, imports: [] }, error: null };
+      const overview = await request('GET', `/class-rosters?termId=${termId}`);
+      expect(overview.status).toBe(200);
+      expect(registryCalls('class_roster_overview')[0]?.[1]).toEqual({ p_actor_id: delegatedId, p_term_id: termId });
+      const template = await request('GET', '/class-rosters/template.csv');
+      expect(template.status).toBe(200);
+      expect((await template.text()).trim()).toBe(CLASS_HEADER);
+    });
+
+    it('rejects files that are not class rosters and explains a missing database update', async () => {
+      expect((await request('POST', '/class-rosters/preview', { termId, fileName: 'classes.xlsx', csv: classCsv })).status).toBe(400);
+      const wrong = await request('POST', '/class-rosters/preview', { termId, fileName: 'roster.csv', csv: roster });
+      expect(wrong.status).toBe(400);
+      expect((await wrong.json()).error).toMatch(/Missing required columns: subject_code/);
+      expect(registryCalls('class_roster_import')).toHaveLength(0);
+      registryResult = { data: null, error: { code: 'PGRST202' } };
+      const unavailable = await request('GET', `/class-rosters?termId=${termId}`);
+      expect(unavailable.status).toBe(503);
+      expect((await unavailable.json()).error).toMatch(/Class rosters are not available/);
+      registryResult = { data: { applied: false }, error: null };
+      const { p_file_sha256: sha256 } = await preview();
+      registryResult = { data: null, error: { code: '55000', message: 'Fix the 2 class problems before applying' } };
+      const blocked = await request('POST', '/class-rosters/apply', { termId, fileName: 'classes.csv', csv: classCsv, sha256 });
+      expect(blocked.status).toBe(409);
+    });
+  });
 });

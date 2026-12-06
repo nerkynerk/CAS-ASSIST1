@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "evaluate:inquiries": "tsx scripts/evaluation/evaluate-inquiries.ts",
+    "evaluate:iso25010": "tsx scripts/evaluation/score-iso25010.ts",
     "inspect-schema": "node scripts/inspect-schema-metadata.cjs",
     "verify-remote": "node scripts/verify-remote.mjs",
     "seed-test": "node scripts/seed-test-environment.mjs",

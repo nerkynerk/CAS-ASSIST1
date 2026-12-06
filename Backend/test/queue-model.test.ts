@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  addOfficeMinutes, estimateForStudent, littlesLaw, officeSummary, quantile, triangular, type QueueInputs,
+  addOfficeMinutes, estimateForStudent, littlesLaw, officeSummary, quantile, startEstimateSnapshot, triangular, type QueueInputs,
 } from '../src/services/queue-model.js';
 
 const hours = { timezone: 'Asia/Manila', days: [1, 2, 3, 4, 5], open: '08:00', close: '17:00', breakStart: '12:00', breakEnd: '13:00' };
@@ -124,5 +124,36 @@ describe('student estimate', () => {
     expect(summary.arrivalsPerOfficeDay).toBe(2);
     expect(summary.busiestTimes[0]).toEqual({ weekday: 1, hour: 9, count: 9 });
     expect(summary.waitToStart).toMatchObject({ median: 90, samples: 5 });
+  });
+});
+
+describe('start estimate snapshot (G-08)', () => {
+  const now = new Date('2026-11-23T01:00:00Z');
+
+  it('keeps the estimate a waiting student is shown, with its basis', () => {
+    const data = inputs();
+    const estimate = estimateForStudent(data, now);
+    const snapshot = startEstimateSnapshot(data, estimate, 'student-1');
+    expect(snapshot).toEqual({
+      p_ticket_id: 't',
+      p_student_id: 'student-1',
+      p_queue_position: 3,
+      p_expected_start_office_minutes: estimate.start!.expectedOfficeMinutes,
+      p_projected_start_at: estimate.start!.projectedAt,
+      p_window_days: 30,
+      p_basis: { ...estimate.basis, calculatedAt: '2026-11-23T01:00:00Z' },
+    });
+  });
+
+  it('keeps nothing once the request is opened, while waiting on the student, or without a start estimate', () => {
+    for (const status of ['under_evaluation', 'action_required'] as const) {
+      const data = inputs({ student: { ticketId: 't', status, referenceNo: 7, position: null, submittedAt: '2026-11-22T00:00:00Z' } });
+      expect(startEstimateSnapshot(data, estimateForStudent(data, now), 'student-1')).toBeNull();
+    }
+    const noHistory = inputs({ starts: 0 });
+    expect(estimateForStudent(noHistory, now).start).toBeNull();
+    expect(startEstimateSnapshot(noHistory, estimateForStudent(noHistory, now), 'student-1')).toBeNull();
+    const noRequest = inputs({ student: null });
+    expect(startEstimateSnapshot(noRequest, estimateForStudent(noRequest, now), 'student-1')).toBeNull();
   });
 });

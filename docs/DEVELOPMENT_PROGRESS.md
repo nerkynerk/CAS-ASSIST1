@@ -50,6 +50,7 @@ Legend: ✅ done · 🟡 partial · ⏳ pending · ⛔ blocked · 🔍 awaiting 
 - 🔍 Document request scope (transcripts, diplomas)
 - 🔍 Appointments as an extension (*decided 2026-12-04:* approved as request-linked office visits; implemented and tested locally; hosted migration and deployment await approval)
 - 🔍 Promotion of the Preview to Production
+- 🔍 *Added 2026-12-06:* class-roster import, estimate accuracy and the analytics fix are implemented and tested locally. Hosted migrations `202612040002` and `202612040003` await approval, together with `202612040001`. See the master roadmap, owner action O12.
 
 ## Last validation (November 26, 2026; frontend and Preview rows updated November 27)
 

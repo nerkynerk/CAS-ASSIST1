@@ -238,3 +238,24 @@ The team approved optional multilingual category suggestions for structured stud
 - The four ticket states are unchanged. The visit is not an official academic decision and changes no SIS or LMS record.
 
 **Implementation status (2026-12-04):** implemented on branch `feat/office-visit-appointments` and tested against isolated local databases only (PGlite SQL suite, local PostgreSQL 17 concurrency script, and a browser journey against a local copy). Not applied to the hosted database and not deployed; both need separate approval. Evidence and open CAS policy questions: `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.
+
+## 15. Defense-readiness additions — 2026-12-06
+
+`[IMPLEMENTATION STATUS]` These close or narrow gaps in `docs/reviewer/WEB_FEATURE_GAP_ANALYSIS.md`. They add no new scope. All were tested on isolated local databases only; none is applied to the hosted database or deployed. Evidence: `docs/reviewer/DEFENSE_READINESS_2026-12-06.md`.
+
+- **FR-23 (G-01): class rosters are imported by Admin1.** This is the "approved import" option of §8 item 1, not an SIS integration.
+  - Under Management → Student Registry → Class rosters, Admin1 uploads a CSV with one row per student per class: subject, section, faculty email, days, times, room and student number.
+  - The preview shows every class and every refused row before anything is saved. A file with any refused row cannot be applied, and only the file that was previewed can be applied.
+  - Applying creates the teaching assignments and enrollments that FR-13 and FR-14 depend on. Re-importing a class replaces its student list. Admin2 can view the result but cannot import.
+  - The real class lists must still come from the CAS office or the registrar. The team must not invent them (RULES §1 item 4).
+- **FR-18 (G-02, G-03 in part): System analytics reads only figures the database returns.**
+  - The four figures that always showed 0 now show real values.
+  - All-time figures are labelled "since the start".
+  - A queue panel shows the chosen period in office hours, on the same basis as the staff dashboard: requests received, opened and resolved, typical waits, and the busiest times.
+  - Still open: a per-category view.
+- **Objective 5 (G-08): queue estimates are checked against what happened.** The first start estimate each student sees is kept and compared with when staff actually opened the request. Analytics shows the mean and median error in office minutes. A failure to keep an estimate never stops the student from seeing it.
+- **Objective 6 (G-18): evaluation instrument ready.** `docs/evaluation/ISO_25010_EVALUATION_INSTRUMENT.md` turns §3.12 into test scripts, survey items, a consent script and a scoring script (`npm run evaluate:iso25010` in `Backend/`). No responses have been collected yet.
+- **Owner procedures, no code:**
+  - separate test database for the defense and the evaluation (G-17): `docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`;
+  - loading official CAS documents into the assistant (G-04): `docs/runbooks/CAS_KNOWLEDGE_INTAKE.md`.
+- **Deferred:** in-app invitations for faculty and staff (G-05). They touch account creation and the sign-in boundary. Until then, personnel accounts are created in the Supabase Dashboard and Admin1 sets their role under Accounts.

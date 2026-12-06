@@ -222,6 +222,25 @@ export function estimateForStudent(inputs: QueueInputs, now = new Date()): Stude
   return { ...base, availability, student: summary, start, completion };
 }
 
+/**
+ * The arguments for `record_queue_estimate`, when the student was shown a start estimate for a request
+ * still waiting to be opened; otherwise null. The database keeps only the first one per request, so
+ * estimate accuracy can later be compared with when staff actually opened it (gap G-08).
+ */
+export function startEstimateSnapshot(inputs: QueueInputs, estimate: StudentEstimate, studentId: string) {
+  const student = inputs.student;
+  if (!student || student.status !== 'submitted' || !student.position || !estimate.start) return null;
+  return {
+    p_ticket_id: student.ticketId,
+    p_student_id: studentId,
+    p_queue_position: student.position,
+    p_expected_start_office_minutes: estimate.start.expectedOfficeMinutes,
+    p_projected_start_at: estimate.start.projectedAt,
+    p_window_days: inputs.windowDays,
+    p_basis: { ...estimate.basis, calculatedAt: estimate.calculatedAt },
+  };
+}
+
 export interface OfficeSummary {
   calculatedAt: string;
   windowDays: number;

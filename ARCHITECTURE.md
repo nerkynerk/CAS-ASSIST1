@@ -317,3 +317,28 @@ The Expo request form calls `POST /api/ai/classify` on demand. Express checks th
 - **Desk line reuse:** `check_in_office_visit` reuses an open `advising_visits` row for the ticket or inserts a waiting one, so ordering stays the existing `queued_at, id` first come, first served. `staff_desk_queue` gains a `scheduled` list of upcoming bookings.
 - **Frontend:** `Frontend/src/lib/office-visits.ts` (RPC wrappers, formatting, `useOfficeVisit` with realtime, inbox refresh and a 30-second poll) and `Frontend/src/components/visits/office-visit-card.tsx` on the existing request detail screen for both roles; the desk panel shows booked visits.
 - **Forecasts unchanged:** the queue estimate does not read appointment tables.
+
+### Class roster import, estimate accuracy and analytics — 2026-12-06
+
+Closes gaps G-01, G-02 and G-08 and part of G-03 (PRD §15). Built on existing tables, routes and screens; no new service or dependency. Implemented and tested on isolated local databases only; the hosted migrations are not applied.
+
+- **Class rosters (G-01, FR-23)** fill the existing `faculty_assignments` and `student_enrollments` tables that room changes (sequence C) read. Before this, only the service-role seed script wrote them.
+  - **Data:** `Backend/supabase/migrations/202612040003_class_rosters.sql` adds:
+    - `class_roster_imports`: one row per applied file, with its SHA-256, counts and who applied it. RLS is on; clients cannot read it directly.
+    - `public.class_roster_import(actor, term, file name, sha256, rows, apply)`: validates every row in a temporary work table and returns the preview. With `apply = true` it writes, all in one transaction, and only when no row blocks.
+    - `public.class_roster_overview(actor, term)`.
+    - `cas_internal.day_pattern_is_clear(text)`: a strict check used only by the import. The shared day parser stays lenient for existing callers.
+  - **Authority:** both functions run as `security definer` and re-check the caller with the existing helpers: `cas_internal.require_primary_admin` for preview and apply (Admin1 only), `cas_internal.require_admin_authority` for the overview (any administrator). Errors use the existing SQLSTATE mapping (42501 → 403, 55000 → 409).
+  - **API** (`Backend/src/routes/admin-registry.ts`), next to the student roster routes and with the same upload limits:
+    - `GET /api/admin/registry/class-rosters?termId=` and `GET …/class-rosters/template.csv` (`ordinary_admin`);
+    - `POST …/class-rosters/preview` and `POST …/class-rosters/apply` (`manage_registry`).
+    - Apply must carry the SHA-256 of the previewed file. A different file is refused with 409.
+    - CSV parsing shares `parseTable` in `Backend/src/services/roster-csv.ts` with the registrar roster.
+  - **Frontend:** `Frontend/src/components/admin/class-rosters.tsx` is a fourth section, "Class rosters", in the existing Student Registry panel. Its API calls are in `Frontend/src/lib/registry.ts`.
+- **Estimate accuracy (G-08):**
+  - **Data:** `202612040002_queue_estimate_accuracy.sql` adds `queue_estimate_snapshots`, with no client access, and two functions:
+    - `record_queue_estimate`, service role only, keeps the first snapshot per request;
+    - `get_queue_estimate_accuracy(window_days)`, staff and super administrator, compares each snapshot with the request's first Under Evaluation entry in office minutes.
+  - **Write path:** `GET /api/queue/estimate` (`Backend/src/routes/queue.ts`) records the snapshot after computing the estimate (`startEstimateSnapshot` in `services/queue-model.ts`). A failed write is logged and the student still receives the estimate.
+- **System analytics (G-02, G-03 in part):** `Frontend/src/components/analytics/system-analytics-screen.tsx` names every field `get_system_analytics` returns, so reading a missing field fails type checking instead of showing 0. A queue panel reuses the existing office summary from `/api/queue/analytics` and the accuracy function, so analytics and the staff dashboard use the same office-hours basis.
+- **Evaluation scoring (G-18):** `Backend/scripts/evaluation/` holds the ISO/IEC 25010 scoring module and its command-line tool. It reads a responses CSV from outside the repository and never touches the database.

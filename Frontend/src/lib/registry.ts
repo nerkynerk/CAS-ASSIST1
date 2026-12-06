@@ -312,3 +312,90 @@ export function lookupStudent(studentNumber: string, email: string) {
 }
 
 export const inviteStudent = (student: NewStudent) => apiPost<InviteStudentResult>('/api/admin/registry/students/invite', student);
+
+// Class rosters (gap G-01) ---------------------------------------------------------------------------------
+// Who teaches which class, and which students are in it, for one term. Room changes reach exactly these
+// students. The file is previewed first; applying sends the same file with the preview's fingerprint.
+
+export type ClassRowStatus = 'ready' | 'duplicate' | 'unknown_student' | 'not_enrolled' | 'no_account'
+  | 'invalid' | 'unknown_room' | 'unknown_faculty' | 'conflict';
+
+/** blocks: the file cannot be applied until the row is fixed. Skipped rows still create the class. */
+export const CLASS_ROW_STATUS: Record<ClassRowStatus, { label: string; tone: StatusTone; blocks: boolean }> = {
+  ready: { label: 'Ready', tone: 'success', blocks: false },
+  duplicate: { label: 'Repeated row', tone: 'muted', blocks: false },
+  unknown_student: { label: 'Not in the registry', tone: 'warning', blocks: false },
+  not_enrolled: { label: 'Not enrolled this term', tone: 'warning', blocks: false },
+  no_account: { label: 'No account yet', tone: 'muted', blocks: false },
+  invalid: { label: 'Invalid', tone: 'error', blocks: true },
+  unknown_room: { label: 'Unknown room', tone: 'error', blocks: true },
+  unknown_faculty: { label: 'Unknown faculty', tone: 'error', blocks: true },
+  conflict: { label: 'Rows disagree', tone: 'error', blocks: true },
+};
+
+export interface ClassRosterTerm { id: string; label: string; code: string }
+
+export interface ClassRosterClass {
+  subject_code: string;
+  section_code: string;
+  subject_title: string;
+  faculty_name: string | null;
+  room: string | null;
+  days: string;
+  starts_at: string;
+  ends_at: string;
+  students: number;
+  existing: boolean;
+}
+
+export interface ClassRosterProblem {
+  row_number: number;
+  status: Exclude<ClassRowStatus, 'ready'>;
+  message: string;
+  subject_code: string;
+  section_code: string;
+  student_number: string;
+}
+
+export interface ClassRosterResult {
+  applied: boolean;
+  importId: string | null;
+  term: ClassRosterTerm;
+  fileName: string;
+  sha256: string;
+  rows: number;
+  ready: number;
+  blocking: number;
+  skipped: number;
+  enrolled: number;
+  dropped: number;
+  byStatus: Partial<Record<ClassRowStatus, number>>;
+  classes: ClassRosterClass[];
+  problems: ClassRosterProblem[];
+}
+
+export interface ClassRosterOverview {
+  term: ClassRosterTerm;
+  classes: number;
+  faculty: number;
+  enrollments: number;
+  imports: { id: string; file_name: string; imported_at: string; imported_by: string | null; rows: number; classes: number;
+    enrolled: number; dropped: number; skipped: number }[];
+}
+
+export const fetchClassRosters = (termId: string) =>
+  apiGet<ClassRosterOverview>(`/api/admin/registry/class-rosters?termId=${encodeURIComponent(termId)}`);
+
+/** Returns the file's text too, so the same content can be applied after the preview. */
+export async function previewClassRoster(termId: string, file: PickedFile) {
+  const csv = await readCsvText(file);
+  const response = await apiPost<{ result: ClassRosterResult; ignoredColumns: string[] }>(
+    '/api/admin/registry/class-rosters/preview', { termId, fileName: file.name, csv });
+  return { ...response, csv };
+}
+
+export const applyClassRoster = (input: { termId: string; fileName: string; csv: string; sha256: string }) =>
+  apiPost<{ result: ClassRosterResult; ignoredColumns: string[] }>('/api/admin/registry/class-rosters/apply', input);
+
+export const downloadClassTemplate = () =>
+  apiDownload('/api/admin/registry/class-rosters/template.csv', 'cas-class-roster-template.csv');

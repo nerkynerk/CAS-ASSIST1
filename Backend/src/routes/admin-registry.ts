@@ -7,7 +7,9 @@ import { allowRoles, requireAuth, requireVerifiedCas } from '../middleware/auth.
 import { config } from '../config.js';
 import { deliverInvitations, invitationDeliveryConfigured } from '../services/invitations.js';
 import { deliverRecentNotifications } from '../services/push-dispatcher.js';
-import { parseRosterCsv, ROSTER_TEMPLATE, RosterFileError, toCsv } from '../services/roster-csv.js';
+import {
+  CLASS_ROSTER_TEMPLATE, parseClassRosterCsv, parseRosterCsv, ROSTER_TEMPLATE, RosterFileError, toCsv,
+} from '../services/roster-csv.js';
 import { adminSupabase } from '../supabase.js';
 
 /**
@@ -19,6 +21,10 @@ import { adminSupabase } from '../supabase.js';
  *
  * POST /imports parses and previews a roster; nothing in the registry changes
  * until POST /imports/:id/confirm, which re-validates every row.
+ *
+ * Class rosters (who teaches which class, and who is in it) follow the same
+ * preview-then-apply pattern, but nothing is staged: /class-rosters/apply sends
+ * the same file again with the fingerprint shown in the preview.
  */
 export const adminRegistryRouter = Router();
 adminRegistryRouter.use(requireAuth, requireVerifiedCas, allowRoles('super_admin'));
@@ -30,9 +36,11 @@ const offset = z.coerce.number().int().min(0).max(1_000_000).default(0);
 const CLASSIFICATIONS = ['new', 'matched', 'update', 'duplicate', 'invalid', 'conflict', 'ineligible', 'review'] as const;
 const NOT_APPLIED = new Set(['duplicate', 'invalid', 'conflict', 'ineligible', 'review']);
 
-function sendDatabaseError(res: Response, error: PostgrestError): boolean {
+const REGISTRY_UNAVAILABLE = 'The Student Registry is not available until the database update is applied.';
+
+function sendDatabaseError(res: Response, error: PostgrestError, unavailable = REGISTRY_UNAVAILABLE): boolean {
   if (error.code === 'PGRST202' || error.code === '42883') {
-    res.status(503).json({ error: 'The Student Registry is not available until the database update is applied.' });
+    res.status(503).json({ error: unavailable });
     return true;
   }
   const status = error.code ? DATABASE_STATUS[error.code] : undefined;
@@ -54,10 +62,10 @@ async function authorize(req: Request, res: Response, action: AdminAction) {
 }
 
 /** Calls a registry function as the freshly authorised actor. */
-async function call(res: Response, name: string, args: Record<string, unknown>) {
+async function call(res: Response, name: string, args: Record<string, unknown>, unavailable?: string) {
   const { data, error } = await adminSupabase.rpc(name, args);
   if (error) {
-    if (sendDatabaseError(res, error)) return undefined;
+    if (sendDatabaseError(res, error, unavailable)) return undefined;
     throw error;
   }
   return data as Record<string, unknown>;
@@ -176,6 +184,77 @@ for (const decision of ['confirm', 'cancel'] as const) {
     if (!context) return;
     const data = await call(res, `registry_${decision}_import`, { p_actor_id: context.actor_id, p_batch_id: id });
     if (data) send(res, { import: data });
+  });
+}
+
+// Class rosters (gap G-01) ------------------------------------------------------------------------------
+// One row per student per class for a registry term. The database matches faculty by verified email,
+// rooms against the room list, and students through the registry; a faculty room change then reaches
+// exactly the enrolled students.
+const CLASS_ROSTERS_UNAVAILABLE = 'Class rosters are not available until the database update is applied.';
+
+const classRosterSchema = importSchema.extend({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
+
+function parseClassRosterUpload(res: Response, input: z.infer<typeof classRosterSchema>) {
+  if (!/.csv$/i.test(input.fileName)) {
+    res.status(400).json({ error: 'Upload the class roster as a .csv file.' });
+    return null;
+  }
+  try {
+    return parseClassRosterCsv(input.csv);
+  } catch (error) {
+    if (error instanceof RosterFileError) {
+      res.status(400).json({ error: error.message });
+      return null;
+    }
+    throw error;
+  }
+}
+
+adminRegistryRouter.get('/class-rosters/template.csv', async (req, res) => {
+  const context = await authorize(req, res, 'ordinary_admin');
+  if (!context) return;
+  res.set({
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="cas-class-roster-template.csv"',
+    'Cache-Control': 'no-store',
+  }).send(CLASS_ROSTER_TEMPLATE);
+});
+
+adminRegistryRouter.get('/class-rosters', async (req, res) => {
+  const query = z.object({ termId: uuid }).parse(req.query);
+  const context = await authorize(req, res, 'ordinary_admin');
+  if (!context) return;
+  const data = await call(res, 'class_roster_overview', { p_actor_id: context.actor_id, p_term_id: query.termId }, CLASS_ROSTERS_UNAVAILABLE);
+  if (data) send(res, data);
+});
+
+for (const step of ['preview', 'apply'] as const) {
+  adminRegistryRouter.post(`/class-rosters/${step}`, async (req, res) => {
+    const input = classRosterSchema.parse(req.body);
+    if (step === 'apply' && !input.sha256) {
+      res.status(400).json({ error: 'Preview the file before applying it.' });
+      return;
+    }
+    const context = await authorize(req, res, 'manage_registry');
+    if (!context) return;
+    const parsed = parseClassRosterUpload(res, input);
+    if (!parsed) return;
+    if (step === 'apply' && parsed.sha256 !== input.sha256) {
+      res.status(409).json({ error: 'The file changed after the preview. Preview it again before applying.' });
+      return;
+    }
+    const data = await call(res, 'class_roster_import', {
+      p_actor_id: context.actor_id,
+      p_term_id: input.termId,
+      p_file_name: input.fileName,
+      p_file_sha256: parsed.sha256,
+      p_rows: parsed.rows,
+      p_apply: step === 'apply',
+    }, CLASS_ROSTERS_UNAVAILABLE);
+    if (data) send(res, { result: data, ignoredColumns: parsed.ignoredColumns });
   });
 }
 

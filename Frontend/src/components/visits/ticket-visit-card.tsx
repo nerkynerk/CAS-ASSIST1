@@ -5,6 +5,7 @@ import { ActionButton, FilterChips, Notice, StatusBadge, SurfaceCard, heading } 
 import { Spacing } from '@/constants/theme';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
+import { formatVisitSlot, type VisitSlot } from '@/lib/office-visits';
 import { supabase } from '@/lib/supabase';
 import { VISIT_LABEL, queueVisit, useOpenVisits } from '@/lib/visits';
 
@@ -12,7 +13,13 @@ import { VISIT_LABEL, queueVisit, useOpenVisits } from '@/lib/visits';
  * Staff: mark one request as needing an in-person visit at a desk. The request keeps its reference and
  * academic status; requests never added here stay digital-only.
  */
-export function TicketVisitCard({ ticketId, canUpdate, resolved }: { ticketId: string; canUpdate: boolean; resolved: boolean }) {
+export function TicketVisitCard({ ticketId, canUpdate, resolved, bookedSlot = null }: {
+  ticketId: string;
+  canUpdate: boolean;
+  resolved: boolean;
+  /** The office-visit time the student has booked and not yet checked in for, if any. */
+  bookedSlot?: Pick<VisitSlot, 'starts_at' | 'ends_at'> | null;
+}) {
   const { colors } = useAppTheme();
   const { visits, reload } = useOpenVisits(ticketId);
   const [desks, setDesks] = useState<{ id: number; name: string }[]>([]);
@@ -54,14 +61,16 @@ export function TicketVisitCard({ ticketId, canUpdate, resolved }: { ticketId: s
           ? visit.status === 'waiting'
             ? `In line for the ${visit.desk_name}, position ${visit.position ?? '?'}. Call the student from the desk panel in the queue.`
             : `${VISIT_LABEL[visit.status]} at the ${visit.desk_name}.`
-          : 'Digital only. Add the request to a desk line if the student needs to come to the office.'}
+          : bookedSlot
+            ? `Office visit booked for ${formatVisitSlot(bookedSlot)}. When the student arrives, check them in from the office visit card or the desk panel. Add them here only if they come without using the booking.`
+            : 'Digital only. Add the request to a desk line if the student needs to come to the office.'}
       </Text>
       {error ? <Notice tone="error" message={error} /> : null}
       {canUpdate && !resolved && (!visit || visit.status === 'waiting') && desks.length ? (
         <>
           <FilterChips label="Desk" value={deskId} onChange={setDeskId} options={desks.map(desk => ({ value: String(desk.id), label: desk.name }))} />
           <ActionButton
-            label={visit ? 'Move to this desk' : 'Add to desk line'}
+            label={visit ? 'Move to this desk' : bookedSlot ? 'Add to desk line now' : 'Add to desk line'}
             variant="secondary"
             loading={saving}
             disabled={visit?.desk_id === Number(deskId)}

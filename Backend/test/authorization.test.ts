@@ -265,7 +265,12 @@ describe('trusted backend authorization (mocked Supabase, local HTTP only)', () 
     const response = await request(`/api/queue/estimate?p_student_id=${otherStudentId}&studentId=${otherStudentId}`);
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(database.rpc).toHaveBeenCalledExactlyOnceWith('get_queue_model_inputs', { p_student_id: studentId, p_window_days: 30, p_category: null });
+    expect(database.rpc).toHaveBeenNthCalledWith(1, 'get_queue_model_inputs', { p_student_id: studentId, p_window_days: 30, p_category: null });
+    // The start estimate is kept for accuracy measurement (G-08), for the signed-in student only. This mock
+    // fails that call, and the student still receives the estimate.
+    expect(database.rpc).toHaveBeenNthCalledWith(2, 'record_queue_estimate',
+      expect.objectContaining({ p_student_id: studentId, p_queue_position: 2 }));
+    expect(database.rpc).toHaveBeenCalledTimes(2);
     expect(body).toMatchObject({ availability: 'available', student: { referenceNo: 42, position: 2, ahead: 1 } });
     expect(body.start.expectedOfficeMinutes).toBeGreaterThan(0);
     expect(body.service).toMatchObject({ samples: 6 });

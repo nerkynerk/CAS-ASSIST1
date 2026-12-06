@@ -85,6 +85,15 @@ The paper does **not** define a formal transition adjacency matrix, cancellation
 - Students receive updates for relevant blocks and see the current location/time in the schedule. **[PAPER POLICY]**
 - Staff create/edit/delete official CAS announcements; students and faculty view them. The paper also discusses dean/chair publishing roles, but does not define them as separate RBAC tiers. Assign those privileges **within approved existing roles**, not via an invented fifth role. **[PAPER POLICY + NEEDS CAS APPROVAL]**
 - Publishing should distinguish official notices from drafts, time-bound content and urgent alerts; avoid sending unrelated cohorts excessive notifications. **[PAPER POLICY for CMS flags; ENGINEERING GUARDRAIL for delivery behavior]**
+- **Class roster import (FR-23, added 2026-12-06).** Class memberships come only from the CAS-supplied class roster that Admin1 imports. They are never derived from the student's block, because irregular students take classes outside it. **[ENGINEERING GUARDRAIL]**
+  1. **Who:** only the primary administrator (Admin1, `manage_registry`) may preview or apply a class roster. Admin2 and staff may view the classes and the import history.
+  2. **Preview first:** every import is previewed. Nothing is saved until Admin1 applies, and the server applies only the file whose SHA-256 matches the preview.
+  3. **All or nothing for class errors:** if any row is refused, the file cannot be applied.
+     - **Refused:** an invalid field, unclear days or times, an unknown room, an unknown or unverified faculty email, or rows for the same class that disagree.
+     - **Skipped and listed, not refused:** a repeated row, and a student who is not in the registry, not enrolled this term, or has no activated account yet. The class is still created, and the student can be added by importing the file again later.
+  4. **Days:** day patterns must be clearly recognisable (for example MWF, TTh, "Monday, Wednesday", Mon–Fri). An ambiguous value such as "TBA" or "someday" is refused, never guessed.
+  5. **Re-import:** importing a class again replaces that class's student list; students the file no longer lists leave the class. Classes not in the file are left alone.
+  6. **Records:** each applied import records the file name, its SHA-256, the counts and who applied it.
 
 ## 7. Queue estimator rules
 
@@ -94,6 +103,12 @@ The paper does **not** define a formal transition adjacency matrix, cancellation
 - Little's Law is an aggregate steady-state relationship. A snapshot `L` and arrival-rate `λ` alone do not ensure a reliable personal ETA; calibrate with observed completions, staff capacity and historical error. **[ENGINEERING GUARDRAIL]**
 - If data are missing/unstable, show `Estimate unavailable` and the current ticket status rather than invented values. **[ENGINEERING GUARDRAIL]**
 - Research discusses triangular-duration × queue position as an approach; any correction or enhanced forecasting algorithm must be identified and documented as an engineering refinement. **[ENGINEERING GUARDRAIL]**
+- **Estimate accuracy (added 2026-12-06):**
+  - Keep only the first start estimate a student sees for each request.
+  - Compare it with the first time staff opened the request (its first Under Evaluation entry), in office minutes.
+  - Report errors only as aggregates: mean, median and mean signed error.
+  - Keeping the estimate must never block the student's estimate, and students and faculty cannot read the stored estimates.
+  **[ENGINEERING GUARDRAIL]**
 
 ## 8. Privacy, security, and data integrity
 

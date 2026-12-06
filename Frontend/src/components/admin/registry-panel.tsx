@@ -22,6 +22,7 @@ import {
 } from '@/lib/registry';
 import { formatDateTime } from '@/lib/tickets';
 
+import { ClassRostersView } from './class-rosters';
 import { Pager, PanelLoading, PanelScroll, panelStyles } from './panel';
 import { RosterReview, RosterUpload } from './registry-import';
 import { StudentInvite } from './registry-invite';
@@ -29,7 +30,7 @@ import { CorrectionsView, SemesterView } from './registry-lifecycle';
 import { ApprovalsView, InvitationsView } from './registry-onboarding';
 
 type PanelView = { kind: 'home' } | { kind: 'upload' } | { kind: 'invite' } | { kind: 'review'; batchId: string; notice: string | null };
-type Section = 'imports' | 'invitations' | 'approvals' | 'corrections' | 'semester' | 'students';
+type Section = 'imports' | 'classes' | 'invitations' | 'approvals' | 'corrections' | 'semester' | 'students';
 
 const PAGE_SIZE = 25;
 
@@ -126,6 +127,7 @@ export function RegistryPanel() {
           <FilterChips label="Show" value={section} onChange={setSection}
             options={[
               { value: 'imports', label: 'Roster imports' },
+              { value: 'classes', label: 'Class rosters' },
               { value: 'invitations', label: 'Invitations' },
               { value: 'approvals', label: 'Approvals' },
               { value: 'corrections', label: 'Reported mistakes' },
@@ -135,6 +137,7 @@ export function RegistryPanel() {
           {section === 'imports'
             ? <ImportHistory refreshKey={refreshKey} onOpen={batch => setView({ kind: 'review', batchId: batch.id, notice: null })} />
             : null}
+          {section === 'classes' ? <ClassRostersView canManage={canManage} terms={overview.terms} refreshKey={refreshKey} /> : null}
           {section === 'invitations' ? (
             <InvitationsView canManage={canManage} refreshKey={refreshKey}
               deliveryConfigured={overview.invitation_delivery.configured} dailyLimit={overview.invitation_delivery.daily_limit} />

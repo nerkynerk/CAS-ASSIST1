@@ -324,7 +324,10 @@ function TicketDetailContent({ ticketId, created, uploadFailed }: { ticketId: st
 
   const sideColumn = (
     <View style={[styles.column, wide && styles.sideColumn]}>
-      {canManage ? <TicketVisitCard ticketId={ticket.id} canUpdate={canUpdate} resolved={resolved} /> : null}
+      {canManage ? (
+        <TicketVisitCard ticketId={ticket.id} canUpdate={canUpdate} resolved={resolved}
+          bookedSlot={officeVisit.state?.appointment?.status === 'booked' ? officeVisit.state.appointment.slot : null} />
+      ) : null}
       {canManage ? (
         <TicketHandlingCard
           ticketId={ticket.id}

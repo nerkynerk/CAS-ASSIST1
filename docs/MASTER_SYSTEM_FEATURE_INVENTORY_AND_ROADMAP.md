@@ -16,7 +16,20 @@ and hosted database) · **Device** (observed on a physical phone). A requirement
 
 ## Session handoff (update at every session boundary)
 
-**Latest (November 30, 2026): interface pass over the web app.** Every screen of the four roles was reworked in
+**Latest (December 6, 2026): defense readiness, local.** Built on branch `feat/office-visit-appointments`, not committed.
+- **Changes:**
+  - Admin1 class-roster import (G-01, FR-23, migration `202612040003`), so faculty classes and room-change recipients come from CAS data;
+  - System analytics now reads real fields and shows office-hour queue figures for the chosen period (G-02, part of G-03);
+  - start estimates are kept and compared with when requests were opened (G-08, migration `202612040002`);
+  - the ISO/IEC 25010 evaluation instrument and scoring script (G-18);
+  - owner runbooks for a separate test database (G-17) and for loading official CAS documents (G-04).
+- **Evidence (Local):**
+  - backend typecheck and the full Vitest run, including every SQL suite on PGlite;
+  - every migration applied to an embedded PostgreSQL 17;
+  - a browser check against a local copy, with every other host blocked: Admin1 previews a file with a bad row, applies the corrected file, and faculty and a student then see their classes.
+- **Not done:** hosted migrations (O12), deployment, a phone test, collecting survey responses. Change report: `docs/reviewer/DEFENSE_READINESS_2026-12-06.md`.
+
+**Before that (November 30, 2026): interface pass over the web app.** Every screen of the four roles was reworked in
 presentation only: no new features, routes, permissions, API, database or dependency changes. Queue places are drawn as a
 numbered line, requests use one lifecycle rail, and rooms use door plates. Lists replace stacked cards, forms open in
 place, and failed loads no longer look empty. Motion answers actions only and respects reduced motion. Frontend defects
@@ -118,6 +131,7 @@ Phase 4 remainder: session revocation (see the Phase 4 note).
 | O8 | Approve the semester access gate | Term-based student access (Phase 4) | Read `Backend/supabase/migrations/202611280015_semester_access_gate.sql`. It redefines `has_active_cas_access()` so that, once Admin1 confirms the current term's roster complete, only students enrolled in that term keep student access (faculty and staff are unaffected; nothing changes before that confirmation). If you approve, run it in the SQL Editor like the others. |
 | O9 | ✅ Done November 29: Preview deployment | Hosted (browser) acceptance of Phases 2–4 | Test website https://cas-assist-test.vercel.app and test backend https://cas-assist-api-test.vercel.app (fixed aliases; Production untouched). To refresh after changes: deploy each project as a Preview again and move its alias (`vercel alias set <new deployment> <alias>`). The website is deployed from a clean copy of the Git-visible `Frontend/` files with explicit public build settings, because the `cas-assist` project uploads files outside its root folder. Original step: say "deploy Preview". Preview deployments use the hosted database (now migrated) but leave the Production site unchanged. Promotion to Production is a separate approval. |
 | O10 | Provide the CAS directory and official contact details | "CAS directory" and accurate contact entries in Services (§18.3) | Send (or have the CAS office confirm) the offices, people or roles students should contact, with official email addresses, phone or local numbers, rooms and office hours. Until then Services shows only the provisional office-hours article, which tells students to confirm posted hours. |
+| O12 | Apply `202612040001`, `202612040002` and `202612040003` (December 6) | Office visits, estimate accuracy and class rosters on the hosted site; deploying the current frontend | Back up first. Apply in that order, each in full, in the SQL Editor of the project you choose: the separate test project from `docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md` first, or Production with approval. Do not deploy this frontend to a site whose database lacks them: request pages would show "The office visit could not be loaded". Then tell Claude, who verifies read-only. |
 | O7 | Scheduled delivery (optional) | Invitations going out with no admin page open | Set `WORKER_SECRET` (32+ random characters) on the backend and schedule `POST /api/internal/deliveries/invitations` with header `x-worker-secret` every few minutes (Supabase pg_cron + pg_net, or a Vercel cron). |
 
 ---
@@ -216,6 +230,7 @@ service-only `security definer` account functions with append-only audit, PGlite
 ### Phase 6 — Academic workflow completion (§19, 26, 30) 🟡 Local
 Threads, Action Required replies, attachments, assignment, notes, idempotent submission, room changes and announcements
 were built in the review-fix pass (migrations `202611280001`–`0011`); hosted schema applied November 28; browser acceptance needs O9.
+*Update 2026-12-06:* class rosters are 🟡 Local. Admin1 imports them under Student Registry → Class rosters, with a preview before anything is saved and Admin1-only writes (migration `202612040003`, PRD §15). Faculty classes and room-change recipients now come from that data instead of the seed script. Hosted migration: O12.
 ### Phase 7 — Appointments and virtual queues (§27–28) ⏳
 *Update 2026-12-04 (owner decision, PRD FR-26):* office visits booked from an existing advising request are 🟡 Local:
 staff offer times on the request, the student books, capacity is enforced on the server and check-in joins the existing
@@ -235,6 +250,9 @@ CAS seal instead of Expo's template logo (November 29, verified in a local prebu
 persistence, native retry, foreground refresh, secure session storage, iPhone keyboard insets, unused native modules.
 ### Phase 11 — Security and acceptance testing (§36) ⏳
 ### Phase 12 — Research alignment (§40) ⏳
+*Update 2026-12-06:* two research items are 🟡 Local.
+- **Objective 5, estimate accuracy:** start estimates are kept and compared with when requests were opened (mean and median error in office minutes on System analytics; migration `202612040002`).
+- **Objective 6, ISO/IEC 25010 evaluation:** the instrument and scoring are ready (`docs/evaluation/ISO_25010_EVALUATION_INSTRUMENT.md`, `npm run evaluate:iso25010`). No responses have been collected yet.
 
 ## 20. Owner-noted backlog — 2026-11-29
 

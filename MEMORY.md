@@ -274,3 +274,22 @@ The user asked for the interface to follow three dashboard references and to use
 - **Deploy order:** apply migration `202612040001` before deploying this frontend; without it every request page shows "The office visit could not be loaded". Do not use the standing auto-deploy for this change until the migration is applied.
 - **Branch:** `feat/office-visit-appointments`. Not committed.
 - **Historical findings preserved:** earlier reports that say appointments were missing or out of scope are kept as written, with dated update notes where they are still read as current.
+
+## 24. Defense readiness: class rosters, estimate accuracy, evaluation — 2026-12-06
+
+`[OWNER REQUEST]` "Do all the needed steps" from the plan to make the project defense-ready. Details: PRD §15, RULES §6 (class roster import) and §7 (estimate accuracy), ARCHITECTURE "Class roster import, estimate accuracy and analytics — 2026-12-06", DESIGN "Class rosters and analytics — 2026-12-06". Report: `docs/reviewer/DEFENSE_READINESS_2026-12-06.md`.
+
+- **Class rosters are imported, never derived from blocks.** Admin1 uploads one row per student per class. The decisions:
+  - The preview is computed by the same database function that applies, so the two cannot disagree.
+  - Apply must carry the previewed file's SHA-256.
+  - Any class-level problem blocks the whole file; student-level problems are skipped and listed.
+- **Strict days for imports only.** The shared day parser accepted "someday" as a day pattern. A separate strict check (`cas_internal.day_pattern_is_clear`) is used only by the import, so existing callers of the lenient parser are unchanged.
+- **Estimate accuracy definition:** the first start estimate a student sees, compared with the request's first Under Evaluation entry, in office minutes. This is the same definition of "opened" that the queue model uses. If keeping the estimate fails, it is logged and the student still sees the estimate.
+- **Evaluation follows the paper exactly:** five dimensions, 20, 5 and 2 respondents, 5-point Likert, Weighted Mean and SD over N, and the paper's interpretation bands. Respondents are identified by code only. The scoring script refuses names and emails. Responses stay outside the repository.
+- **G-05 deferred:** in-app invitations for faculty and staff were not built, because they touch account creation and the sign-in boundary. Until the owner decides, personnel accounts are created in the Supabase Dashboard and Admin1 sets their role.
+- **Open owner decisions:**
+  - whether provisional knowledge documents may still answer once official CAS documents are loaded (the paper says "exclusively", §3.13);
+  - whether booked office visits get priority over walk-ins;
+  - evaluating on a separate test project or on Production with synthetic records.
+- **Local check boundary:** the local web build must be exported with `--clear`. One export without it kept the hosted Supabase address from a cached bundle. The browser check's host block stopped every request to it, so nothing hosted was reached.
+- **Branch:** `feat/office-visit-appointments`. The office-visit files are staged; this work is unstaged. Not committed: commit and push were refused by the session's permission check and need the owner.

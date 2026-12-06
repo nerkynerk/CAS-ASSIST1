@@ -20,24 +20,41 @@ import { SkeletonBlock, SkeletonRows } from '@/components/ui/skeleton';
 import { Fonts, Layout, Spacing, TypeScale } from '@/constants/theme';
 import { useAppTheme } from '@/context/theme';
 import { describeError } from '@/lib/errors';
-import { fetchOfficeSummary } from '@/lib/queue';
+import { fetchOfficeSummary, formatOfficeDuration, weekdayName, type OfficeSummary } from '@/lib/queue';
 import { supabase } from '@/lib/supabase';
 import { STATUS_LABEL, TICKET_STATUSES, type TicketStatus } from '@/lib/tickets';
 
-type CountGroup = Record<string, number>;
+/**
+ * The fields `get_system_analytics` returns (migration 202611280006). Naming each field means a
+ * screen that reads a field the database does not return fails type checking instead of showing 0.
+ */
+type Counts<K extends string> = Record<K, number>;
 
 interface AnalyticsSnapshot {
   generatedAt: string;
   windowDays: number;
-  users: CountGroup;
-  advising: CountGroup;
-  documents: CountGroup;
-  announcements: CountGroup;
-  roomChanges: CountGroup;
-  aiHelpdesk: CountGroup;
-  notifications: CountGroup;
-  academics: CountGroup;
-  knowledge: CountGroup;
+  users: Counts<'total' | 'active' | 'archived' | 'deleted' | 'newInWindow' | 'pendingVerification' | 'student' | 'faculty' | 'staff' | 'superAdmin'>;
+  advising: Counts<'total' | 'newInWindow' | 'submitted' | 'underEvaluation' | 'actionRequired' | 'resolved' | 'unassignedOpen' | 'resolutionRate' | 'averageResolutionMinutes'>;
+  documents: Counts<'total' | 'newInWindow' | 'pending' | 'ready' | 'completed' | 'rejected' | 'completionRate'>;
+  announcements: Counts<'total' | 'newInWindow' | 'published' | 'draft' | 'archived' | 'pinned'>;
+  roomChanges: Counts<'total' | 'newInWindow' | 'activeNow' | 'cancelled' | 'acknowledgements'>;
+  aiHelpdesk: Counts<'total' | 'newInWindow' | 'answered' | 'confirmedHelpful' | 'notHelpful' | 'abstained' | 'escalated' | 'lowConfidence'
+    | 'fromProvisionalSources' | 'generated' | 'extractive' | 'resolutionRate' | 'answerRate' | 'feedbackRate'>;
+  notifications: Counts<'inbox' | 'newInWindow' | 'deliveries' | 'successful' | 'failed' | 'enabledDevices' | 'successRate'>;
+  academics: Counts<'programs' | 'facultyAssignments' | 'studentEnrollments' | 'rooms' | 'calendarEvents'>;
+  knowledge: Counts<'documents' | 'approved' | 'provisional' | 'drafts' | 'guides'>;
+}
+
+/** `get_queue_estimate_accuracy` (migration 202612040002): start estimates compared with when requests were opened. */
+interface EstimateAccuracy {
+  windowDays: number;
+  estimates: number;
+  measured: number;
+  stillWaiting: number;
+  closedWithoutReview: number;
+  meanAbsoluteErrorMinutes: number | null;
+  medianAbsoluteErrorMinutes: number | null;
+  meanSignedErrorMinutes: number | null;
 }
 
 interface ServiceHealth {
@@ -59,7 +76,7 @@ type WindowDays = (typeof WINDOWS)[number];
 const API_BASE = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
 
 /** Where each lifecycle stage is in the snapshot. */
-const STAGE_KEY: Record<TicketStatus, string> = {
+const STAGE_KEY: Record<TicketStatus, keyof AnalyticsSnapshot['advising']> = {
   submitted: 'submitted',
   under_evaluation: 'underEvaluation',
   action_required: 'actionRequired',
@@ -93,13 +110,6 @@ function compact(value: number): string {
 
 function percentage(value: number): string {
   return `${Math.round(value * 10) / 10}%`;
-}
-
-function duration(minutes: number): string {
-  if (minutes <= 0) return 'No data';
-  if (minutes < 60) return `${Math.round(minutes)} min`;
-  if (minutes < 1440) return `${(minutes / 60).toFixed(1)} hr`;
-  return `${(minutes / 1440).toFixed(1)} days`;
 }
 
 async function checkApi(): Promise<ServiceHealth> {
@@ -179,13 +189,99 @@ function Fact({ label, value, first = false }: { label: string; value: string; f
   );
 }
 
+/** "9 AM to 10 AM" for an hour of the day in Manila time. */
+function hourRange(hour: number): string {
+  const label = (value: number) => `${((value + 11) % 12) + 1} ${value % 24 < 12 ? 'AM' : 'PM'}`;
+  return `${label(hour)} to ${label(hour + 1)}`;
+}
+
+/**
+ * Advising queue performance for the chosen period, from the Operations API's queue model. Everything is
+ * counted in office hours (lunch excluded), the same basis as the staff dashboard, so the two screens agree.
+ */
+function QueuePanel({ queue, error, accuracy, windowDays, wide }: {
+  queue: OfficeSummary | null;
+  error: string | null;
+  accuracy: EstimateAccuracy | null;
+  windowDays: number;
+  wide: boolean;
+}) {
+  const { colors } = useAppTheme();
+  const hours = queue?.officeHours;
+  const office = (minutes: number | undefined) => (minutes === undefined || !hours ? 'Not enough history' : formatOfficeDuration(minutes, hours));
+  const officeError = (minutes: number) => (hours ? formatOfficeDuration(minutes, hours) : `${Math.round(minutes)} office minutes`).replace(/^About /, '');
+  const busiest = (queue?.busiestTimes ?? []).slice(0, 3);
+  return (
+    <SurfaceCard style={styles.panel}>
+      <View style={styles.panelHead}>
+        <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Advising queue, last {windowDays} days</Text>
+        <StatusBadge label="Office hours" tone="muted" />
+      </View>
+      <Text style={[styles.note, { color: colors.textSecondary }]}>
+        Times count office hours only, with lunch excluded, as on the staff dashboard. They are typical values from past requests, not promises.
+      </Text>
+      {error || !queue ? (
+        <Notice tone="info" message={error ?? 'Queue figures are loading.'} />
+      ) : (
+        <View style={[styles.pair, wide && styles.pairWide]}>
+          <View style={[styles.factColumn, wide && styles.panelWide]}>
+            <Fact label="Requests received" value={compact(queue.arrivals)} first />
+            <Fact label="Opened by staff" value={compact(queue.starts)} />
+            <Fact label="Resolved" value={compact(queue.resolved)} />
+          </View>
+          <View style={[styles.factColumn, wide && styles.panelWide]}>
+            <Fact label="Typical wait to be opened" value={office(queue.waitToStart?.median)} first />
+            <Fact label="Typical review time" value={office(queue.service?.expected)} />
+            <Fact label="Typical time from submission to resolution" value={office(queue.timeInSystem?.median)} />
+          </View>
+        </View>
+      )}
+      {queue ? (
+        <View style={styles.busiest}>
+          <Text style={[styles.factLabel, { color: colors.textSecondary }]}>Busiest times for new requests</Text>
+          {busiest.length ? busiest.map(slot => (
+            <Text key={`${slot.weekday}-${slot.hour}`} style={[styles.busiestItem, { color: colors.text }]}>
+              {weekdayName(slot.weekday)}, {hourRange(slot.hour)}: {slot.count} {slot.count === 1 ? 'request' : 'requests'}
+            </Text>
+          )) : <Text style={[styles.busiestItem, { color: colors.textSecondary }]}>No new requests in this period.</Text>}
+        </View>
+      ) : null}
+      <View style={styles.busiest}>
+        <Text style={[styles.factLabel, { color: colors.textSecondary }]}>How accurate the start estimates were</Text>
+        {!accuracy ? (
+          <Text style={[styles.busiestItem, { color: colors.textSecondary }]}>Estimate accuracy is unavailable.</Text>
+        ) : accuracy.measured === 0 || accuracy.meanAbsoluteErrorMinutes === null ? (
+          <Text style={[styles.busiestItem, { color: colors.text }]}>
+            No estimate can be checked yet. {compact(accuracy.estimates)} kept, {compact(accuracy.stillWaiting)} still waiting to be opened.
+          </Text>
+        ) : (
+          <>
+            <Text style={[styles.busiestItem, { color: colors.text }]}>
+              Average error {officeError(accuracy.meanAbsoluteErrorMinutes)}, typical error {officeError(accuracy.medianAbsoluteErrorMinutes ?? 0)}, over {compact(accuracy.measured)} {accuracy.measured === 1 ? 'request' : 'requests'}.
+            </Text>
+            {accuracy.meanSignedErrorMinutes !== null && Math.abs(accuracy.meanSignedErrorMinutes) >= 1 ? (
+              <Text style={[styles.busiestItem, { color: colors.textSecondary }]}>
+                Requests were opened {officeError(Math.abs(accuracy.meanSignedErrorMinutes))} {accuracy.meanSignedErrorMinutes > 0 ? 'later' : 'earlier'} than estimated, on average.
+              </Text>
+            ) : null}
+            <Text style={[styles.busiestItem, { color: colors.textSecondary }]}>
+              Not yet counted: {compact(accuracy.stillWaiting)} still waiting, {compact(accuracy.closedWithoutReview)} closed without review.
+            </Text>
+          </>
+        )}
+      </View>
+    </SurfaceCard>
+  );
+}
+
 function SystemAnalyticsContent() {
   const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
   const [windowDays, setWindowDays] = useState<WindowDays>('30');
   const [snapshot, setSnapshot] = useState<AnalyticsSnapshot | null>(null);
   const [service, setService] = useState<ServiceHealth>({ state: 'not_configured', latencyMs: null });
-  const [openRequests, setOpenRequests] = useState<number | null>(null);
+  const [queue, setQueue] = useState<OfficeSummary | null>(null);
+  const [accuracy, setAccuracy] = useState<EstimateAccuracy | null>(null);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [queryLatency, setQueryLatency] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -198,16 +294,19 @@ function SystemAnalyticsContent() {
     setError(null);
     const started = Date.now();
     const queueResult = fetchOfficeSummary(Number(windowDays))
-      .then(({ counts }) => ({ open: counts.submitted + counts.underEvaluation + counts.actionRequired, error: null as string | null }))
-      .catch(() => ({ open: null, error: 'Open requests are unavailable from the Operations API.' }));
-    const [analyticsResult, healthResult, resolvedQueue] = await Promise.all([
+      .then(summary => ({ summary: summary as OfficeSummary | null, error: null as string | null }))
+      .catch(() => ({ summary: null, error: 'Queue figures are unavailable from the Operations API.' }));
+    const [analyticsResult, healthResult, resolvedQueue, accuracyResult] = await Promise.all([
       supabase.rpc('get_system_analytics', { p_window_days: Number(windowDays) }),
       checkApi(),
       queueResult,
+      supabase.rpc('get_queue_estimate_accuracy', { p_window_days: Number(windowDays) }),
     ]);
     setQueryLatency(Date.now() - started);
     setService(healthResult);
-    setOpenRequests(resolvedQueue.open);
+    // Optional: a database without migration 202612040002 shows "unavailable" for this one figure.
+    setAccuracy(accuracyResult.error ? null : accuracyResult.data as EstimateAccuracy);
+    setQueue(resolvedQueue.summary);
     setQueueError(resolvedQueue.error);
     if (analyticsResult.error) {
       setError(describeError(analyticsResult.error, 'System analytics could not be loaded. Try again.'));
@@ -318,9 +417,9 @@ function SystemAnalyticsContent() {
             <StatStrip
               items={[
                 { label: 'Active accounts', value: compact(number(snapshot.users.active)), detail: `${compact(number(snapshot.users.newInWindow))} new in ${snapshot.windowDays} days` },
-                { label: 'Advising requests resolved', value: percentage(number(snapshot.advising.resolutionRate)), detail: `Average ${duration(number(snapshot.advising.averageResolutionMinutes))}` },
+                { label: 'Advising requests resolved', value: percentage(number(snapshot.advising.resolutionRate)), detail: `${compact(number(snapshot.advising.resolved))} of ${compact(number(snapshot.advising.total))} since the start` },
                 { label: 'Document requests completed', value: percentage(number(snapshot.documents.completionRate)), detail: `${compact(number(snapshot.documents.pending))} being processed` },
-                { label: 'AI questions resolved', value: percentage(number(snapshot.aiHelpdesk.resolutionRate)), detail: `${percentage(number(snapshot.aiHelpdesk.averageConfidence))} average confidence` },
+                { label: 'AI questions resolved', value: percentage(number(snapshot.aiHelpdesk.resolutionRate)), detail: `${percentage(number(snapshot.aiHelpdesk.answerRate))} answered, ${compact(number(snapshot.aiHelpdesk.escalated))} sent to staff` },
               ]}
             />
 
@@ -344,6 +443,8 @@ function SystemAnalyticsContent() {
                 ))}
               </SurfaceCard>
             </View>
+
+            <QueuePanel queue={queue} error={queueError} accuracy={accuracy} windowDays={snapshot.windowDays} wide={wide} />
 
             <View style={screenStyles.section}>
               <SectionHeader title="Activity by service" description={`New records in the last ${snapshot.windowDays} days, and since the start.`} />
@@ -371,7 +472,7 @@ function SystemAnalyticsContent() {
                 <View>
                   <Fact label="Operations API response" value={service.latencyMs === null ? 'No response' : `${service.latencyMs} ms`} first />
                   <Fact label="Analytics query" value={queryLatency === null ? 'Not measured' : `${queryLatency} ms`} />
-                  <Fact label="Open advising requests" value={openRequests === null ? 'Unavailable' : compact(openRequests)} />
+                  <Fact label="Open advising requests" value={queue ? compact(queue.counts.submitted + queue.counts.underEvaluation + queue.counts.actionRequired) : 'Unavailable'} />
                   <Fact label="Accounts waiting for verification" value={compact(number(snapshot.users.pendingVerification))} />
                 </View>
                 {queueError ? <Text style={[styles.note, { color: colors.textSecondary }]}>{queueError} The rest of this report does not depend on it.</Text> : null}
@@ -379,10 +480,10 @@ function SystemAnalyticsContent() {
               <SurfaceCard style={[styles.panel, wide && styles.panelWide]}>
                 <Text {...heading(2)} style={[styles.panelTitle, { color: colors.navy }]}>Academic and knowledge coverage</Text>
                 <View>
-                  <Fact label="Active schedules" value={compact(number(snapshot.academics.schedules))} first />
-                  <Fact label="Active enrollments" value={compact(number(snapshot.academics.studentEnrollments))} />
-                  <Fact label="Verified sources" value={compact(number(snapshot.knowledge.verifiedDocuments))} />
-                  <Fact label="Knowledge chunks" value={compact(number(snapshot.knowledge.knowledgeChunks))} />
+                  <Fact label="Faculty class assignments" value={compact(number(snapshot.academics.facultyAssignments))} first />
+                  <Fact label="Active class enrollments" value={compact(number(snapshot.academics.studentEnrollments))} />
+                  <Fact label="Approved CAS sources" value={compact(number(snapshot.knowledge.approved))} />
+                  <Fact label="Provisional sources (not yet confirmed by CAS)" value={compact(number(snapshot.knowledge.provisional))} />
                 </View>
               </SurfaceCard>
             </View>
@@ -434,6 +535,9 @@ const styles = StyleSheet.create({
   activityFoot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
   activityTotal: { minWidth: 52, textAlign: 'right', fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontVariant: ['tabular-nums'] },
   activityStatus: { width: 150 },
+  factColumn: { minWidth: 0 },
+  busiest: { gap: 4 },
+  busiestItem: { fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20, fontVariant: ['tabular-nums'] },
   fact: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three, paddingVertical: 8 },
   factLabel: { flexShrink: 1, fontFamily: Fonts.sans, fontSize: TypeScale.small, lineHeight: 20 },
   factValue: { fontFamily: Fonts.sans, fontSize: TypeScale.body, lineHeight: 21, fontWeight: '600', textAlign: 'right', fontVariant: ['tabular-nums'] },

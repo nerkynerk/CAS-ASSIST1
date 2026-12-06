@@ -1,0 +1,203 @@
+# Defense readiness: class rosters, analytics, estimate accuracy and the evaluation instrument
+
+**Date:** 2026-12-06
+**Branch:** `feat/office-visit-appointments`. Not committed. The earlier office-visit files are staged; this work is unstaged.
+**Request:** the owner asked for "all the needed steps" from the plan to make the project ready for the defense.
+**Boundary:**
+- Everything was tested on isolated local databases only.
+- No hosted database, environment variable or deployment was changed.
+- No email was sent, and no APK was built.
+
+This report covers the work after `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`. Gap numbers (G-xx) refer to `docs/reviewer/WEB_FEATURE_GAP_ANALYSIS.md`.
+
+---
+
+## 1. What changed and why
+
+| Gap | Research requirement | Before | Now |
+|---|---|---|---|
+| G-01 (P0) | Objective 3; PRD FR-13, FR-14, FR-23 | No one could enter who teaches which class or who is in it. Faculty had no classes, and room changes reached nobody. | Admin1 imports class rosters under **Student Registry → Class rosters**. The file is previewed before anything is saved, and only Admin1 can apply it. Faculty see their classes, and room changes reach the enrolled students. |
+| G-02 (P0) | AGENTS.md §5.7; PRD FR-18 | Four System analytics figures always showed 0, because the screen read fields the database does not return. | The screen names every field the database returns, so a wrong field fails type checking. The figures now show real values: approved CAS sources, provisional sources, class assignments and class enrollments. |
+| G-03 (P1), partly | PRD FR-18 (wait trends, peak periods) | Headline figures ignored the period, used wall-clock time and disagreed with the staff dashboard. Peak hours were never shown. | All-time figures say "since the start". A queue panel shows the chosen period in office hours, the same basis as the staff dashboard, and the busiest times. **Still open:** a per-category view. |
+| G-08 (P1) | Objective 5 (Little's Law and triangular estimates) | Estimates were shown but never kept, so their accuracy could not be reported. | The first start estimate each student sees is kept and compared with when staff opened the request. System analytics shows the mean and median error in office minutes. |
+| G-18 (P1) | Objective 6; paper §3.12 | No evaluation instrument or scoring. | `docs/evaluation/ISO_25010_EVALUATION_INSTRUMENT.md` holds the test scripts per role, 23 survey items across the five dimensions, a consent script and the Chapter 4 tables. `npm run evaluate:iso25010` computes the Weighted Mean and SD exactly as Formulas 3.3 and 3.4 define them. |
+| G-17 (P1) | RULES §8 (isolated resources) | The test site writes to the Production database. | Owner procedure: `docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`. No code needed. |
+| G-04 (P0) | Objective 4; PRD FR-10, FR-20 | The assistant answers only from provisional documents. | Owner procedure: `docs/runbooks/CAS_KNOWLEDGE_INTAKE.md`, mapping each of the 27 provisional documents to its likely official CAS source. The software already supports approved sources. |
+| Office visits, follow-up | PRD FR-26 | The staff desk card said "Digital only" even when the student had booked a visit. | When a booking exists, the card names the booked time and says to check the student in from the booking. |
+
+**Deferred: G-05 (in-app invitations for faculty and staff).**
+- **Why:** it changes account creation and the sign-in boundary. The student invitation pipeline is tied to the registrar roster, so it cannot simply be reused.
+- **Interim route:** create the account in the Supabase Dashboard, then Admin1 changes its role under **Accounts** and approves it.
+  - The database side of this route is tested in `account_lifecycle.sql`.
+  - It has not been tried on a hosted project.
+
+## 2. Existing behaviour preserved
+
+- **Student roster import:** the registrar roster CSV keeps its exact columns and error messages. The class roster reuses its parser through a shared `parseTable`, and the existing roster tests still pass.
+- **Day parsing:** the shared parser that existing room-change and schedule code uses is unchanged. Imports use a separate, stricter check (§4).
+- **Queue estimate:** the student still gets the estimate when keeping the snapshot fails. A route test forces that failure and checks for a 200 response.
+- **Unchanged:**
+  - the four status labels;
+  - the ticket lifecycle;
+  - room-change permissions;
+  - Admin1/Admin2 separation;
+  - the office-visit rules.
+
+## 3. Files
+
+**New**
+- `Backend/supabase/migrations/202612040002_queue_estimate_accuracy.sql`, with its suite `Backend/supabase/tests/queue_estimate_accuracy.sql`
+- `Backend/supabase/migrations/202612040003_class_rosters.sql`, with its suite `Backend/supabase/tests/class_rosters.sql`
+- `Backend/scripts/evaluation/iso25010-scoring.ts` and `score-iso25010.ts`, with their tests `Backend/test/iso25010-scoring.test.ts`
+- `Frontend/src/components/admin/class-rosters.tsx`
+- `docs/evaluation/ISO_25010_EVALUATION_INSTRUMENT.md`
+- `docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md` and `docs/runbooks/CAS_KNOWLEDGE_INTAKE.md`
+- this report
+
+**Modified**
+- **Backend:**
+  - `package.json` (the `evaluate:iso25010` script);
+  - `src/routes/admin-registry.ts` (class roster routes);
+  - `src/routes/queue.ts` and `src/services/queue-model.ts` (estimate snapshot);
+  - `src/services/roster-csv.ts` (shared CSV parser, class roster format).
+- **Backend tests:** `admin-registry.test.ts`, `authorization.test.ts`, `queue-model.test.ts`, `roster-csv.test.ts`.
+- **Frontend:**
+  - `src/lib/registry.ts` (class roster API calls and types);
+  - `src/components/admin/registry-panel.tsx` (the "Class rosters" section);
+  - `src/components/analytics/system-analytics-screen.tsx`;
+  - `src/components/tickets/ticket-detail-screen.tsx` and `src/components/visits/ticket-visit-card.tsx` (booked-visit wording).
+- **Docs:**
+  - `PRD.md` §15;
+  - `RULES.md` §6 and §7;
+  - `ARCHITECTURE.md`, `DESIGN.md` and `MEMORY.md` §24, each with a dated section;
+  - `docs/MASTER_SYSTEM_FEATURE_INVENTORY_AND_ROADMAP.md` (handoff, owner action O12, phase notes);
+  - `docs/DEVELOPMENT_PROGRESS.md`;
+  - `docs/reviewer/WEB_FEATURE_GAP_ANALYSIS.md` (dated status note).
+
+## 4. Technical notes
+
+**Class roster import (`202612040003`)**
+- One database function, `class_roster_import(..., p_apply)`, both previews and applies, so the preview and the result cannot disagree. It runs as `security definer` and re-checks that the caller is the primary administrator.
+- **All or nothing for class errors:** a row with an invalid field, unclear days or times, an unknown room, an unknown or unverified faculty email, or rows that disagree about the same class blocks the whole file.
+- **Skipped and listed:** repeated rows, and students who are not in the registry, not enrolled this term, or have no account yet. The class is still created.
+- **Apply needs the previewed file:** the API refuses an apply without the preview's SHA-256 (400) or with a different file (409).
+- **Re-import:** importing a class again replaces its student list. Classes not in the file are untouched.
+- **Strict days for imports only:** a test showed that the shared lenient day parser read "someday" as a valid pattern. `cas_internal.day_pattern_is_clear` now refuses anything that is not a recognisable pattern, such as "TBA", before the file can be applied.
+- **API:**
+  - `GET /api/admin/registry/class-rosters?termId=` and `GET …/class-rosters/template.csv`, for any administrator;
+  - `POST …/class-rosters/preview` and `POST …/class-rosters/apply`, for Admin1 only.
+
+**Estimate accuracy (`202612040002`)**
+- **Storage:** `queue_estimate_snapshots`. Clients have no access to it.
+- **Writing:** `record_queue_estimate` is callable by the service role only. It keeps the first snapshot per request, and only for a request still waiting in the queue that belongs to that student.
+- **Reading:** `get_queue_estimate_accuracy(window_days)` is for staff and the super administrator. It compares each snapshot with the request's first Under Evaluation entry, in office minutes, and returns the mean, median and mean signed error.
+
+**Evaluation scoring**
+- `parseResponses` accepts only `respondent,group,item,score` rows. It refuses:
+  - names or emails in place of codes;
+  - unknown groups or item codes;
+  - scores outside 1–5;
+  - repeated answers.
+- `summarize` gives the mean and the SD over N, rounded to two decimals. The paper's interpretation is applied to the rounded mean.
+
+## 5. UI/UX reference
+
+The existing Student Registry import pattern and the `academic-ui` components (`FilterChips`, `StatStrip`, `Notice`, `ListCard`, `SectionHeader`). `Analytics.png` for the queue panel. No new component or dependency. Details: `DESIGN.md`, "Class rosters and analytics — 2026-12-06".
+
+## 6. Validation
+
+**Run on 2026-12-06**
+
+| Check | Command or method | Result |
+|---|---|---|
+| Backend typecheck | `npx tsc --noEmit -p .` in `Backend/` | Pass |
+| Backend tests | `npx vitest run` in `Backend/` | 14 files, 320 of 320 tests passed. Includes every SQL suite in `Backend/supabase/tests/` (24 files), each on a fresh PGlite database with all migrations, among them `class_rosters.sql`, `queue_estimate_accuracy.sql` and `office_visit_appointments.sql`. |
+| Frontend typecheck | `npx tsc --noEmit -p .` in `Frontend/` | Pass |
+| Frontend lint | `npx eslint .` in `Frontend/` | Pass, no findings |
+| Scoring command | `npm run evaluate:iso25010 -- <synthetic sample>` | Prints respondents against the plan of 20, 5 and 2, and the dimension table |
+| Web build | `expo export -p web --clear`, pointed at local addresses only | Pass |
+| Browser: class rosters | Playwright with desktop Chrome, against a local copy (below) | 5 of 5 steps passed, no page errors, no 5xx responses |
+| Browser: System analytics | The same setup | 1 of 1 step passed, no page errors, no 5xx responses |
+
+**Earlier in this work:** every migration was also applied to an embedded PostgreSQL 17 database (55 public tables) to confirm it runs on real PostgreSQL, not only on PGlite.
+
+**The local copy used for the browser checks:**
+- an embedded PostgreSQL 17 database built from every migration;
+- a local stand-in for the Supabase REST and Auth APIs that runs each request under the caller's role, as Supabase does;
+- the real CAS Assist API started from `Backend/src/app.ts` without `Backend/.env`;
+- the exported web build.
+- The browser could reach only those local services. Every other host was blocked.
+- Accounts and records were synthetic.
+
+**Browser steps**
+1. Admin1 (1440 px) opens Student Registry → Class rosters and sees the upload card and the empty history.
+2. A file with a bad day value ("someday") is previewed. The preview names the row and the reason, "Cannot apply yet" is disabled, and no import is recorded.
+3. The corrected file previews cleanly. "Apply class roster" asks for confirmation, then shows "Class roster applied: 3 classes, 4 students enrolled.", and the import is recorded.
+4. The faculty member (1440 px) sees all three classes, with rooms, under All classes on their dashboard.
+5. A student (390 px, phone browser) sees their two classes with rooms, and not the third class, which only another student takes.
+6. Admin1 opens System analytics. The class and knowledge figures match the database (3 assignments, 4 enrollments, 0 approved CAS sources, 27 provisional). The four old figures are gone, and empty history reads "Not enough history" instead of 0.
+
+**Found and fixed during the check:**
+- **Recent imports heading:** the import history had no heading. It now has "Recent imports".
+- **Stale web export:** one export without `--clear` kept the hosted Supabase address from a cached bundle. The check's host block stopped those requests, so nothing hosted was reached. The export was rebuilt with `--clear`.
+
+**Platforms exercised:**
+- PGlite, for the automated suites;
+- an embedded PostgreSQL 17;
+- headless desktop Chrome at 1440 px;
+- Chrome with phone emulation at 390 px.
+
+**Not exercised:**
+- the hosted database, Preview or Production;
+- a real phone or the Android app;
+- Safari or Firefox;
+- screen readers;
+- real email.
+
+## 7. Outstanding
+
+**Owner actions**
+1. **Apply the three migrations to a hosted database** (owner action O12): `202612040001`, `0002`, `0003`, in order and after a backup. Prefer the separate test project (`docs/runbooks/TEST_ENVIRONMENT_RUNBOOK.md`). Do not deploy the current frontend to a site whose database lacks them.
+2. **Commit and push.** The session's permission check refused both, so the owner must run them. Never push to `main`.
+3. **Obtain the real data:**
+   - the real class lists from the CAS office or the registrar;
+   - the official handbook, memos and procedures (`docs/runbooks/CAS_KNOWLEDGE_INTAKE.md`).
+   - The team must not invent either.
+4. **Decide:**
+   - whether provisional documents may still answer once official ones are loaded (the paper says "exclusively", §3.13);
+   - whether booked visits get priority over walk-ins;
+   - where the evaluation runs;
+   - whether to build G-05.
+5. **Test on a real phone:** the Android preview APK and a phone browser against the hosted test site, after step 1.
+6. **Run the evaluation** with the instrument (27 respondents), then score it with `npm run evaluate:iso25010`.
+
+**Engineering items left**
+- the per-category analytics view (rest of G-03);
+- G-05;
+- G-07, G-09 to G-16, as listed in the gap analysis.
+
+## 8. Risks
+
+- **Deploying before the migrations:** the class rosters section and the estimate-accuracy line would show "unavailable" messages; the API maps the missing functions to 503. Request pages would also fail to load office visits.
+- **Imports are replaced per class:** a file that lists a class with fewer students removes the missing students from that class. The preview shows the counts first. Admin1 should keep each term's file.
+- **Estimate accuracy needs history:** with few opened requests, the error figures describe a handful of cases. Report N next to them in Chapter 4.
+- **Two staff respondents:** the staff column of the evaluation describes two people only. The instrument says so.
+
+## 9. Rollback
+
+- **Source:** nothing is committed. To undo this work alone, revert the unstaged changes and delete the new files listed in §3, keeping the staged office-visit files. Do not run `git checkout .` on the whole tree: it would also discard the office-visit work.
+- **Database:** neither migration is applied anywhere hosted. If one is applied and must be undone, run the statements below in the SQL Editor, after a backup. Both migrations only add objects and replace nothing that existed before.
+  ```sql
+  -- 202612040003
+  drop function if exists public.class_roster_overview(uuid, uuid);
+  drop function if exists public.class_roster_import(uuid, uuid, text, text, jsonb, boolean);
+  drop function if exists cas_internal.class_row_creates_class(text);
+  drop function if exists cas_internal.day_pattern_is_clear(text);
+  drop function if exists cas_internal.try_time(text);
+  drop table if exists public.class_roster_imports;
+  -- 202612040002
+  drop function if exists public.get_queue_estimate_accuracy(integer);
+  drop function if exists public.record_queue_estimate(uuid, uuid, integer, numeric, timestamptz, integer, jsonb);
+  drop table if exists public.queue_estimate_snapshots;
+  ```
+  Rolling back `0003` does not remove the class assignments and enrollments an import already wrote. Those live in the existing `faculty_assignments` and `student_enrollments` tables.

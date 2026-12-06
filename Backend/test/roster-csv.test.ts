@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { csvCell, parseRosterCsv, RosterFileError, ROSTER_TEMPLATE, toCsv } from '../src/services/roster-csv.js';
+import {
+  CLASS_ROSTER_TEMPLATE, csvCell, parseClassRosterCsv, parseRosterCsv, RosterFileError, ROSTER_TEMPLATE, toCsv,
+} from '../src/services/roster-csv.js';
 
 const HEADER = 'student_number,first_name,middle_name,last_name,institutional_email,program_code,year_level,block_code,academic_year,semester,enrollment_status';
 
@@ -59,5 +61,31 @@ describe('registrar roster CSV', () => {
     expect(csvCell('a,b')).toBe('"a,b"');
     expect(toCsv(['a', 'b'], [[1, null]])).toBe('a,b\r\n1,\r\n');
     expect(ROSTER_TEMPLATE.trim()).toBe(HEADER);
+  });
+});
+
+describe('class roster CSV (G-01)', () => {
+  const CLASS_HEADER = 'subject_code,subject_title,section_code,block_code,faculty_email,days,start_time,end_time,room,student_number';
+
+  it('reads one row per student per class, with block and room optional', () => {
+    const parsed = parseClassRosterCsv(
+      'Subject Code,Subject Title,Section Code,Faculty Email,Days,Start Time,End Time,Student Number,Grade\n'
+      + 'PSY 101,"Psychology, General",A,teacher@neu.edu.ph,MWF,09:00,10:00,26-10001-001,1.0\n'
+      + 'PSY 101,"Psychology, General",A,teacher@neu.edu.ph,MWF,09:00,10:00,26-10002-002,\n',
+    );
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0]).toMatchObject({ row_number: 2, subject_title: 'Psychology, General', block_code: '', room: '', student_number: '26-10001-001' });
+    expect(parsed.rows[0]).not.toHaveProperty('grade');
+    expect(parsed.ignoredColumns).toEqual(['grade']);
+  });
+
+  it('explains structural problems in terms of rows', () => {
+    expect(() => parseClassRosterCsv(`${CLASS_HEADER}\n`)).toThrow(/header but no rows/);
+    expect(() => parseClassRosterCsv('subject_code,student_number\nPSY 101,1\n'))
+      .toThrow(/Missing required columns: subject_title, section_code, faculty_email, days, start_time, end_time/);
+    const tooMany = `${CLASS_HEADER}\n${'PSY 101,T,A,,t@neu.edu.ph,MWF,09:00,10:00,,1\n'.repeat(5001)}`;
+    expect(() => parseClassRosterCsv(tooMany)).toThrow(RosterFileError);
+    expect(() => parseClassRosterCsv(tooMany)).toThrow(/5,001 rows; the limit is 5,000/);
+    expect(CLASS_ROSTER_TEMPLATE.trim()).toBe(CLASS_HEADER);
   });
 });

@@ -484,3 +484,24 @@ Change report: `docs/reviewer/UI_UX_TICKET_WORKFLOW.md`.
 - **Thread and inbox:** the staff message shows as "Office visit requested" with the warning tint; inbox items use the "Office visit" label with the calendar icon.
 
 Change report: `docs/reviewer/OFFICE_VISIT_APPOINTMENTS.md`.
+
+### Class rosters and analytics — 2026-12-06 (extends the workflow clarity pass)
+
+Reference: the import and report patterns already used in the Student Registry, and `Analytics.png` for the queue panel. No new component; everything reuses `academic-ui`.
+
+- **Class rosters section:** a fourth `FilterChips` option, "Class rosters", in the Student Registry panel, after "Roster imports". From top to bottom:
+  - term chips;
+  - a `StatStrip` (Classes, Faculty teaching, Class enrollments);
+  - the upload card ("Import class rosters": required and optional columns in a muted box, "Choose CSV file" primary, "Download template" secondary);
+  - "Recent imports", or the empty state "No class rosters imported for this term".
+  - Admin2 sees an info `Notice` in place of the upload card: "Only the primary administrator can import class rosters."
+- **Preview before saving:** the file card carries the badge "Not applied yet" (warning). If any row blocks, an error `Notice` says how many rows need fixing and that nothing was saved, and the primary button reads "Cannot apply yet" (disabled).
+  - Below the buttons: a `StatStrip` (Classes, Students ready, Skipped rows, Rows to fix), one row per class with "New class" or "Existing class", and "Rows that were not accepted" with each row's line number, status badge and reason in plain words.
+- **Confirming:** "Apply class roster" asks once more in place ("Apply class roster" / "Go back"). The success `Notice` repeats the counts: "Class roster applied: 3 classes, 4 students enrolled."
+- **System analytics queue panel:** "Advising queue, last N days" with an "Office hours" badge and one line explaining that the times are typical office-hour values, not promises.
+  - Two columns of facts (received, opened, resolved; typical wait, review time, time to resolution), then "Busiest times for new requests" and "How accurate the start estimates were".
+  - With no data, these say so in words ("Not enough history", "No estimate can be checked yet") instead of showing 0.
+  - All-time headline figures say "since the start".
+- **Checked in a browser** against a local copy: Admin1 at 1440 px (class rosters and System analytics), faculty at 1440 px, a student at 390 px. Screenshots are not committed.
+
+Change report: `docs/reviewer/DEFENSE_READINESS_2026-12-06.md`.
